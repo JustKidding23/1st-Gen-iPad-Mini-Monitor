@@ -304,6 +304,7 @@ static RotationMode rotationMode(void) {
 
 static NSString *const kThemeKey = @"theme";
 static NSString *const kHoursKey = @"hours";        // 12 (default) or 24
+static NSString *const kClockTypeKey = @"clockType"; // 0 analogue (default), 1 digital
 static NSString *const kClockOnlyKey = @"clockOnly"; // YES: the PC gets no screen, the clock stays up
 
 static BOOL clockOnly(void) { return [NSUserDefaults.standardUserDefaults boolForKey:kClockOnlyKey]; }
@@ -364,8 +365,10 @@ static NSInteger hoursSetting(void) {
 
 - (NSDictionary *)selectedTheme {
     NSArray *themes = ClockThemes();
-    // Pixel art is the only theme for now (sketch and minimal are paused); other saved choices are ignored.
-    NSString *want = @"pixel-fern";
+    // Pixel art is the only theme for now (sketch and minimal are paused): the clock type picks between the
+    // pixel analogue (default) and pixel digital clocks.
+    NSString *want = [NSUserDefaults.standardUserDefaults integerForKey:kClockTypeKey] == 1 ? @"pixel-fern"
+                                                                                           : @"pixel-analogue";
     for (NSDictionary *t in themes)
         if ([t[@"id"] isEqual:want]) return t;
     return themes.firstObject;
@@ -408,6 +411,11 @@ static NSInteger hoursSetting(void) {
     (void)names;
     (void)themeIndex;
     MenuTab *clock = [MenuTab tab:@"clock" title:@"Clock" items:@[
+        [MenuItem picker:@"Clock type" values:@[@"Analogue", @"Digital"] index:[d integerForKey:kClockTypeKey]
+                 changed:^(NSInteger i) {
+            [d setInteger:i forKey:kClockTypeKey];
+            [me loadSelectedTheme];
+        }],
         [MenuItem picker:@"Time format" values:@[@"12-hour", @"24-hour"] index:hoursSetting() == 24
                  changed:^(NSInteger i) {
             [d setInteger:i ? 24 : 12 forKey:kHoursKey];
@@ -550,6 +558,7 @@ static NSInteger hoursSetting(void) {
 @implementation AppDelegate
 - (BOOL)application:(UIApplication *)app didFinishLaunchingWithOptions:(NSDictionary *)options {
     app.idleTimerDisabled = YES;
+    MenuRegisterFonts(); // Monocraft is also the digital clock's font
     clearState(); // opened again: the keeper looks after it again
     self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
     self.window.rootViewController = [RootController new];

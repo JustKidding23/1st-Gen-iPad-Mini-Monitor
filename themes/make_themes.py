@@ -314,16 +314,86 @@ def thin_hand(length, color):
     return s, pivot / h
 
 
+# ---------------------------------------------------------------- pixel art clocks (use the pixel plant library)
+
+def pixel_composite(species, pot_style, pot_colour):
+    """A plant in a pot from themes/pixel (see themes/pixel/make_pixel_art.py)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("sheet", OUT / "pixel" / "preview_sheet.py")
+    sheet = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sheet)
+    meta = json.loads((OUT / "pixel" / "pixel-art.json").read_text())
+    img = sheet.compose(meta, meta["plants"][species]["images"]["plain"], meta["pots"][pot_style][pot_colour])
+    return img.crop(img.getbbox())
+
+
+def pixel_dial():
+    """A cream clock face drawn at pixel size: soft outline, 12 hour marks, light from the top left."""
+    n = 49
+    img = Image.new("RGBA", (n, n), (0, 0, 0, 0))
+    px = img.load()
+    c, r = n // 2, n // 2 - 1
+    face = [(247, 243, 228), (240, 235, 216), (232, 226, 204)]
+    rim = [(196, 160, 120), (176, 138, 100), (150, 114, 82), (122, 92, 66)]
+    for y in range(n):
+        for x in range(n):
+            d = math.hypot(x - c, y - c)
+            lit = ((x - c) + (y - c)) / (2 * r)  # -1 top-left .. 1 bottom-right
+            if d <= r - 3:
+                px[x, y] = face[0 if lit < -0.25 else 1 if lit < 0.3 else 2] + (255,)
+            elif d <= r - 0.5:
+                px[x, y] = rim[0 if lit < -0.3 else 1 if lit < 0.1 else 2 if lit < 0.5 else 3] + (255,)
+            elif d <= r + 0.5:
+                px[x, y] = (110, 84, 62, 255)
+    for i in range(12):
+        a = i / 12 * math.tau
+        for k in (r - 7, r - 6) if i % 3 == 0 else (r - 6,):
+            x, y = round(c + math.sin(a) * k), round(c - math.cos(a) * k)
+            px[x, y] = (46, 107, 64, 255) if i % 3 == 0 else (120, 150, 120, 255)
+    return img
+
+
+def pixel_hand(length, width, colour):
+    h = length + 4
+    img = Image.new("RGBA", (width + 2, h), (0, 0, 0, 0))
+    px = img.load()
+    pivot = length
+    for y in range(h):
+        for x in range(1, width + 1):
+            if y < 1 and x not in (1 + width // 2,):
+                continue
+            if y <= pivot + 2:
+                px[x, y] = colour + (255,)
+    return img, (pivot + 0.5) / h
+
+
 def main():
     save_theme("pixel-fern", {
-        "name": "Pixel Fern", "author": "1st Gen IPad Mini Monitor", "style": "pixel",
-        "background": "#ffffff", "pixelated": True,
-        "clock": {"type": "digital", "digits": "digits.png", "hours": 24},
-        "landscape": {"clock": {"x": 0.66, "y": 0.47, "size": 0.2},
-                      "art": [{"image": "fern.png", "x": 0.18, "y": 0.58, "size": 0.7}]},
-        "portrait": {"clock": {"x": 0.5, "y": 0.27, "size": 0.2},
-                     "art": [{"image": "fern.png", "x": 0.5, "y": 0.7, "size": 0.62}]},
-    }, {"digits.png": pixel_digits(), "fern.png": pixel_fern()})
+        "name": "Pixel digital", "author": "1st Gen IPad Mini Monitor", "style": "pixel",
+        "background": "#f7f5ec", "pixelated": True,
+        "clock": {"type": "digital", "font": "Monocraft", "color": "#2e6b40", "hours": 12},
+        "landscape": {"clock": {"x": 0.64, "y": 0.47, "size": 0.16},
+                      "art": [{"image": "plant.png", "x": 0.2, "y": 0.56, "size": 0.62}]},
+        "portrait": {"clock": {"x": 0.5, "y": 0.26, "size": 0.12},
+                     "art": [{"image": "plant.png", "x": 0.5, "y": 0.68, "size": 0.5}]},
+    }, {"plant.png": pixel_composite("boston-fern", "terracotta", "natural")})
+
+    hour, hp = pixel_hand(13, 3, (46, 74, 52))
+    minute, mp = pixel_hand(18, 2, (46, 74, 52))
+    second, sp_ = pixel_hand(19, 1, (196, 103, 63))
+    save_theme("pixel-analogue", {
+        "name": "Pixel analogue", "author": "1st Gen IPad Mini Monitor", "style": "pixel",
+        "background": "#f7f5ec", "pixelated": True,
+        "clock": {"type": "analogue", "dial": "dial.png",
+                  "hour": {"image": "hour.png", "pivot": [0.5, round(hp, 4)]},
+                  "minute": {"image": "minute.png", "pivot": [0.5, round(mp, 4)]},
+                  "second": {"image": "second.png", "pivot": [0.5, round(sp_, 4)]}},
+        "landscape": {"clock": {"x": 0.64, "y": 0.5, "size": 0.62},
+                      "art": [{"image": "plant.png", "x": 0.24, "y": 0.56, "size": 0.56}]},
+        "portrait": {"clock": {"x": 0.5, "y": 0.32, "size": 0.62},
+                     "art": [{"image": "plant.png", "x": 0.5, "y": 0.77, "size": 0.38}]},
+    }, {"dial.png": pixel_dial(), "hour.png": hour, "minute.png": minute, "second.png": second,
+        "plant.png": pixel_composite("monstera", "terracotta", "natural")})
 
     hour, hp = sketch_hand(150, 26, 30, 1)
     minute, mp = sketch_hand(230, 18, 36, 2)

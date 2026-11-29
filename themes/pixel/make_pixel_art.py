@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
 """Draws the pixel art theme's plants and pots, pixel by pixel (see docs/art-references.md, "Pixel art").
 
-Rules (from studying cozy indie houseplant sprites):
-- drawn at pixel size: plants about 32-48 px tall above the soil
-- a very dark, hue-shifted outline around everything, never pure black; the same dark between leaves
-- 4-5 tones per material, hue-shifted: shadows lean blue, lights lean yellow; light from the top left
-- leaves two-toned along the midrib, highlight pixels on upper-left edges, few big leaves
+Look: a real plant turned into pixel art, cozy rather than hyper-styled.
+- ten tones per material (shadows lean blue, lights lean yellow), chosen per pixel from a simple lighting model:
+  the side of the leaf facing the top-left light, height on the plant, edges, the midrib groove
+- soft outlines: a darker shade of the colour beside it (never near-black), gentler on the lit side
+- leaves bend and droop along their length; plants grow unevenly (lengths, angles, ages vary)
+- every image is checked: nothing may touch the canvas edge
 
-Output: themes/pixel/plants/<species>[-variegated].png, themes/pixel/pots/<pot>-<colour>.png,
-themes/pixel/pixel-art.json (names, Latin names, care tips, soil points, pot rims).
+Output (themes/pixel/):
+  plants/<id>[-variegated].png          the plant above the soil line
+  plants/<id>[-variegated]-hang.png     leaves hanging below the soil line (drawn in front of the pot)
+  pots/<style>-<colour>.png              the pot (back rim, soil, body)
+  pots/<style>-<colour>-lip.png          the front of the rim (drawn over the plant's stems)
+  pixel-art.json                         names, Latin names, care tips, soil points
 Run from the repository folder: python3 themes/pixel/make_pixel_art.py   (needs Pillow)
 """
 import colorsys
@@ -20,8 +25,9 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 OUT = Path(__file__).resolve().parent
-CW, CH = 64, 80   # canvas per plant
-SOIL = (32, 50)   # where the plant meets the soil; the rows below are for leaves hanging over the pot
+CW, CH = 112, 128   # canvas per plant
+SOIL = (56, 84)     # where the plant meets the soil
+TONES = 10
 
 
 # ---------------------------------------------------------------- colour ramps
@@ -36,456 +42,627 @@ def toward(h, target, amount):
     return (h + d * amount) % 1
 
 
-def ramp(base):
-    """Five tones from one base colour: outline, shadow, base, light, highlight. Shadows shift towards
-    blue, lights towards yellow, as in hand-made pixel palettes."""
+def ramp(base, warm=0.0):
+    """Ten tones, darkest to lightest, around a base colour (about tone 5). Dark tones shift towards blue
+    and gain a little saturation; light tones shift towards yellow and lose some."""
     r, g, b = (c / 255 for c in hexrgb(base))
     h, s, v = colorsys.rgb_to_hsv(r, g, b)
-
-    def make(hue_target, hue_amt, s_mul, v_mul, v_add=0.0):
-        hh = toward(h, hue_target, hue_amt)
-        rr, gg, bb = colorsys.hsv_to_rgb(hh, min(1, s * s_mul), max(0, min(1, v * v_mul + v_add)))
-        return (round(rr * 255), round(gg * 255), round(bb * 255), 255)
-
-    return [make(0.62, 0.25, 0.75, 0.28), make(0.6, 0.12, 1.08, 0.7), make(h, 0, 1, 1),
-            make(0.15, 0.1, 0.9, 1.18, 0.04), make(0.15, 0.2, 0.62, 1.3, 0.12)]
-
-
-OUTLINE, SHADOW, BASE, LIGHT, HIGH = range(5)
+    out = []
+    for i in range(TONES):
+        t = i / (TONES - 1)
+        hh = toward(h, 0.6, (0.55 - t) * 0.28) if t < 0.55 else toward(h, 0.14 - warm, (t - 0.55) * 0.42)
+        ss = min(1, s * (1.12 - 0.42 * t ** 1.3))
+        vv = min(1, v * (0.42 + 0.95 * t) + 0.05 * t)
+        rr, gg, bb = colorsys.hsv_to_rgb(hh, ss, vv)
+        out.append((round(rr * 255), round(gg * 255), round(bb * 255), 255))
+    return out
 
 
-# ---------------------------------------------------------------- drawing
+def shift(base, dh=0.0, ds=0.0, dv=0.0):
+    r, g, b = (c / 255 for c in hexrgb(base))
+    h, s, v = colorsys.rgb_to_hsv(r, g, b)
+    rr, gg, bb = colorsys.hsv_to_rgb((h + dh) % 1, max(0, min(1, s + ds)), max(0, min(1, v + dv)))
+    return "#%02x%02x%02x" % (round(rr * 255), round(gg * 255), round(bb * 255))
+
+
+# ---------------------------------------------------------------- the sprite
 
 class Sprite:
+    """Pixels are stored as (ramp, tone) so shading and outlines can be computed relative to each colour."""
+
     def __init__(self, w=CW, h=CH):
         self.w, self.h = w, h
-        self.px = {}    # (x, y) -> rgba
-        self.mat = {}   # (x, y) -> ramp of the material there (for outlines)
+        self.cell = {}  # (x, y) -> [ramp, tone]
 
-    def polygon(self, pts):
+    def raster(self, pts):
         m = Image.new("1", (self.w, self.h), 0)
         ImageDraw.Draw(m).polygon([(round(x), round(y)) for x, y in pts], fill=1)
         mp = m.load()
         return {(x, y) for y in range(self.h) for x in range(self.w) if mp[x, y]}
 
-    def line_pixels(self, pts, width=1):
+    def raster_line(self, pts, width=1):
         m = Image.new("1", (self.w, self.h), 0)
         ImageDraw.Draw(m).line([(round(x), round(y)) for x, y in pts], fill=1, width=width)
         mp = m.load()
         return {(x, y) for y in range(self.h) for x in range(self.w) if mp[x, y]}
 
-    def separate(self, cells):
-        """Darken what is already drawn just around new cells, so overlapping leaves read apart."""
+    def separate(self, cells, amount=2):
+        """Gently darken what is already drawn right around new cells, so overlaps read apart."""
         for (x, y) in cells:
             for n in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
-                if n not in cells and n in self.px:
-                    self.px[n] = self.mat[n][OUTLINE]
+                if n not in cells and n in self.cell:
+                    r, t = self.cell[n]
+                    self.cell[n] = [r, max(1, t - amount)]
 
-    def leaf(self, pts, rmp, midrib=None, separate=True, flat=False):
-        """A leaf polygon, shaded: the half facing the top-left light is lighter, upper-left edge pixels get
-        a highlight, lower-right edge pixels a shadow, the midrib a darker line."""
-        cells = self.polygon(pts)
+    def put(self, c, rmp, tone):
+        self.cell[c] = [rmp, max(0, min(TONES - 1, int(round(tone))))]
+
+    def leaf(self, lf, rmp, light=0.0, back=False, separate=True, gloss=0.0):
+        """Shades a leaf (from leaf()) pixel by pixel."""
+        cells = self.raster(lf["poly"])
         if not cells:
             return cells
         if separate:
             self.separate(cells)
-        if midrib:
-            (x0, y0), (x1, y1) = midrib
-            dx, dy = x1 - x0, y1 - y0
-            nx, ny = -dy, dx
-            if nx * -1 + ny * -1 < 0:  # make the normal point towards the light (up-left)
-                nx, ny = -nx, -ny
-            rib = self.line_pixels([midrib[0], midrib[1]])
+        mid, hw = lf["mid"], lf["hw"]
+        n = len(mid) - 1
         for (x, y) in cells:
-            tone = BASE
-            if not flat and midrib and (x - x0) * nx + (y - y0) * ny > 0.5:
-                tone = LIGHT
-            up_left_edge = (x - 1, y) not in cells or (x, y - 1) not in cells
-            down_right_edge = (x + 1, y) not in cells or (x, y + 1) not in cells
-            if not flat and up_left_edge and tone == LIGHT:
-                tone = HIGH
-            elif down_right_edge and not up_left_edge:
-                tone = SHADOW
-            if midrib and (x, y) in rib and not up_left_edge:
-                tone = SHADOW if tone in (LIGHT, HIGH) else max(OUTLINE, tone - 1)
-            self.px[(x, y)] = rmp[tone]
-            self.mat[(x, y)] = rmp
+            # nearest point on the midline: how far along (v) and which side, how far out (u)
+            best, bi = 1e9, 0
+            for i, (mx, my) in enumerate(mid):
+                d = (x - mx) ** 2 + (y - my) ** 2
+                if d < best:
+                    best, bi = d, i
+            i0 = max(0, min(n - 1, bi))
+            tx, ty = mid[i0 + 1][0] - mid[i0][0], mid[i0 + 1][1] - mid[i0][1]
+            cross = (x - mid[bi][0]) * ty - (y - mid[bi][1]) * tx
+            lt = math.hypot(tx, ty) or 1
+            u = (cross / lt) / (hw[bi] + 0.6)          # -1..1 across the leaf
+            v = bi / n                                   # 0 at the base, 1 at the tip
+            # the side whose normal points up-left faces the light
+            nx, ny = ty / lt, -tx / lt
+            lit_side = 1 if (nx * -0.7 + ny * -0.7) > 0 else -1
+            b = 0.52 + 0.22 * (u * lit_side) + 0.08 * (1 - y / self.h) + light
+            b += 0.06 * v - (0.08 if abs(u) < 0.16 and 0.08 < v < 0.9 else 0)   # midrib groove
+            edge_ul = (x - 1, y) not in cells or (x, y - 1) not in cells
+            edge_dr = (x + 1, y) not in cells or (x, y + 1) not in cells
+            if edge_ul and u * lit_side > -0.2:
+                b += 0.12
+            if edge_dr and not edge_ul:
+                b -= 0.1
+            if gloss and 0.25 < v < 0.65 and 0.15 < u * lit_side < 0.55:
+                b += gloss
+            if back:
+                b -= 0.12
+            self.put((x, y), rmp, 1 + b * (TONES - 2))
         return cells
 
-    def stroke(self, pts, rmp, width=1, tone=BASE, separate=False):
-        cells = self.line_pixels(pts, width)
+    def stroke(self, pts, rmp, width=1, tone=4.0, separate=False, taper=False):
+        cells = self.raster_line(pts, width)
         if separate:
-            self.separate(cells)
+            self.separate(cells, 1)
         for c in cells:
-            self.px[c] = rmp[tone]
-            self.mat[c] = rmp
+            self.put(c, rmp, tone + (0.8 if c[0] < pts[0][0] else 0))
         return cells
 
-    def dots(self, cells, colour, rmp=None):
+    def recolour(self, cells, rmp, dtone=0.0):
         for c in cells:
-            if c in self.px:
-                self.px[c] = colour
-                if rmp:
-                    self.mat[c] = rmp
+            if c in self.cell:
+                self.cell[c] = [rmp, max(0, min(TONES - 1, int(round(self.cell[c][1] + dtone))))]
 
     def cut(self, cells):
         for c in cells:
-            self.px.pop(c, None)
-            self.mat.pop(c, None)
+            self.cell.pop(c, None)
 
-    def image(self):
-        """Adds the outer outline and returns the image."""
-        out = dict(self.px)
-        for (x, y), rmp in list(self.mat.items()):
-            for n in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
-                if n not in self.px and 0 <= n[0] < self.w and 0 <= n[1] < self.h:
-                    out[n] = rmp[OUTLINE]
+    def image(self, name="sprite", outline=True):
+        """Soft outline: a few shades darker than the neighbouring colour, gentler on the lit (top-left) side."""
         img = Image.new("RGBA", (self.w, self.h), (0, 0, 0, 0))
-        for (x, y), c in out.items():
-            if 0 <= x < self.w and 0 <= y < self.h:
-                img.putpixel((x, y), c)
+        for (x, y), (r, t) in self.cell.items():
+            img.putpixel((x, y), r[t])
+        for (x, y) in [(x, y) for y in range(self.h) for x in range(self.w) if outline and (x, y) not in self.cell]:
+            near = [((nx, ny), self.cell[(nx, ny)]) for nx, ny in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1))
+                    if (nx, ny) in self.cell]
+            if not near:
+                continue
+            (nx, ny), (r, t) = max(near, key=lambda kv: kv[1][1])
+            lit = nx > x or ny > y   # the outline pixel is above/left of the shape
+            img.putpixel((x, y), r[max(0, t - (3 if lit else 5))])
+        box = img.getbbox()
+        if box and (box[0] == 0 or box[1] == 0 or box[2] == self.w or box[3] == self.h):
+            raise SystemExit(f"{name} touches the edge of its canvas {box}: make it smaller or the canvas bigger")
         return img
 
 
-def rot(pts, ox, oy, ang):
-    c, s = math.cos(ang), math.sin(ang)
-    return [(ox + (x - ox) * c - (y - oy) * s, oy + (x - ox) * s + (y - oy) * c) for x, y in pts]
+# ---------------------------------------------------------------- shapes
 
-
-def leaf_shape(x, y, length, width, ang, kind="oval", n=16):
-    """Leaf outline from its base, pointing `ang` radians clockwise from up. Returns (polygon, midrib)."""
-    left, right = [], []
+def leaf(x, y, length, width, ang, kind="oval", droop=0.0, n=22, skew=0.0):
+    """A leaf from its base (x, y), heading `ang` radians clockwise from up. `droop` bends it towards the
+    side it leans to (radians of extra turn at the tip); `skew` makes one half wider (real leaves aren't even)."""
+    side = 1 if math.sin(ang) >= 0 else -1
+    mid, hw = [(x, y)], []
+    px, py = x, y
+    step = length / n
+    for i in range(1, n + 1):
+        t = i / n
+        a = ang + droop * side * t ** 1.6
+        px, py = px + math.sin(a) * step, py - math.cos(a) * step
+        mid.append((px, py))
     for i in range(n + 1):
         t = i / n
         if kind == "oval":
             w = math.sin(math.pi * t) ** 0.6
         elif kind == "lance":
-            w = math.sin(math.pi * t) ** 0.9
-        elif kind == "heart":
-            w = math.sin(math.pi * min(1, t * 1.08)) ** 0.55 * (1 + 0.35 * max(0, 0.35 - t) / 0.35)
+            w = math.sin(math.pi * min(1, t * 1.02)) ** 0.85 * (1 - 0.15 * t)
+        elif kind == "heart":  # rounded lobes and shoulders, pointed only towards the tip
+            if t < 0.35:
+                w = 0.82 + 0.18 * math.sin(math.pi / 2 * t / 0.35)
+            else:
+                w = (1 - ((t - 0.35) / 0.65) ** 1.7) ** 0.62
         elif kind == "blade":
-            w = min(1, t * 6) * (1 - t ** 3) ** 0.8
-        elif kind == "fiddle":  # wide top, waisted middle
-            w = (math.sin(math.pi * t) ** 0.5) * (0.75 + 0.3 * t)
+            w = min(1, t * 5 + 0.2) * (1 - t ** 3.2) ** 0.75
+        elif kind == "fiddle":  # narrow at the stalk, broad and rounded at the top, a slight waist
+            w = (min(1, t * 1.6) ** 0.9) * (1 - max(0, (t - 0.72) / 0.28) ** 2.2) ** 0.5 * (1 - 0.1 * math.sin(math.pi * t * 1.6))
         elif kind == "fleshy":
-            w = (1 - t ** 1.6) * min(1, t * 5 + 0.4)
-        left.append((x - w * width / 2, y - t * length))
-        right.append((x + w * width / 2, y - t * length))
-    poly = rot(left + right[::-1], x, y, ang)
-    rib = rot([(x, y), (x, y - length * 0.9)], x, y, ang)
-    return poly, (rib[0], rib[1])
+            w = (1 - t ** 1.5) * min(1, t * 4 + 0.45)
+        elif kind == "strap":
+            w = min(1, t * 6 + 0.5) * (1 - t ** 6)
+        hw.append(max(0.4, w * width / 2))
+    left, right = [], []
+    for i, (mx, my) in enumerate(mid):
+        j = min(i, n - 1)
+        tx, ty = mid[j + 1][0] - mid[j][0], mid[j + 1][1] - mid[j][1]
+        lt = math.hypot(tx, ty) or 1
+        nx, ny = -ty / lt, tx / lt
+        left.append((mx + nx * hw[i] * (1 + skew), my + ny * hw[i] * (1 + skew)))
+        right.append((mx - nx * hw[i] * (1 - skew), my - ny * hw[i] * (1 - skew)))
+    return {"poly": left + right[::-1], "mid": mid, "hw": hw}
 
 
-def curve(p0, p1, p2, n=12):
+def curve(p0, p1, p2, n=16):
     return [((1 - t) ** 2 * p0[0] + 2 * (1 - t) * t * p1[0] + t * t * p2[0],
              (1 - t) ** 2 * p0[1] + 2 * (1 - t) * t * p1[1] + t * t * p2[1]) for t in (i / n for i in range(n + 1))]
 
 
+def at(lf, t):
+    """Point on a leaf's midline at fraction t, and the normal there."""
+    mid = lf["mid"]
+    i = min(len(mid) - 2, int(t * (len(mid) - 1)))
+    tx, ty = mid[i + 1][0] - mid[i][0], mid[i + 1][1] - mid[i][1]
+    lt = math.hypot(tx, ty) or 1
+    return mid[i], (-ty / lt, tx / lt), lf["hw"][i]
+
+
+def marbled(cells, rnd, amount, scale=3.0):
+    """Cells chosen in soft blobs (like marbling), not scattered dots."""
+    seeds = [(rnd.uniform(0, CW), rnd.uniform(0, CH)) for _ in range(int(len(cells) * amount / 6) + 1)]
+    return {c for c in cells if any((c[0] - sx) ** 2 + ((c[1] - sy) * 1.4) ** 2 < scale ** 2 * rnd.uniform(0.6, 1.4)
+                                    for sx, sy in seeds)}
+
+
+# ---------------------------------------------------------------- colours
+
+def leaf_ramp(rnd, base="#3f8a3c", young=False):
+    """Each leaf a slightly different green; young leaves lighter and yellower."""
+    b = shift(base, rnd.uniform(-0.012, 0.012), rnd.uniform(-0.05, 0.05), rnd.uniform(-0.04, 0.04))
+    if young:
+        b = shift(b, -0.03, -0.05, 0.12)
+    return ramp(b)
+
+
+STEM = ramp("#5b8a3e")
+CREAM = ramp("#eeead2", warm=0.02)
+WHITE = ramp("#f4f2ea")
+YELLOW = ramp("#e2c45a")
+
+
 # ---------------------------------------------------------------- species
-
-GREEN = "#3f8a3c"
-LEAF = ramp(GREEN)
-LEAF_BACK = ramp("#2f6e34")
-STEM = ramp("#4f8a3a")
-CREAM = (238, 233, 205, 255)
-CREAM_SH = (206, 200, 168, 255)
-YELLOW = (226, 202, 96, 255)
-
 
 def monstera(sp, rnd, var):
     sx, sy = SOIL
-    leaves = [(-0.95, 20, 17, LEAF_BACK), (0.95, 18, 16, LEAF_BACK), (-0.35, 32, 20, LEAF), (0.4, 28, 19, LEAF),
-              (0.05, 42, 18, LEAF)]
-    for ang, h, size, rmp in leaves:
-        tip = (sx + math.sin(ang) * h * 0.75, sy - math.cos(ang) * h)
-        sp.stroke(curve((sx, sy), (sx + math.sin(ang) * h * 0.2, sy - h * 0.6), tip), STEM, 1, SHADOW)
-        poly, rib = leaf_shape(tip[0], tip[1] + size * 0.25, size, size * 1.05, ang * 0.9, "heart")
-        cells = sp.leaf(poly, rmp, rib)
-        if var and rnd.random() < 0.6:  # 'Albo': one half cream
-            (x0, y0), (x1, y1) = rib
-            half = {c for c in cells if (c[0] - x0) * (y1 - y0) - (c[1] - y0) * (x1 - x0) < 0}
-            sp.dots(half, CREAM)
-        # notches: little wedges cut from both edges, plus a hole near the midrib
-        (x0, y0), (x1, y1) = rib
-        for t in (0.35, 0.6):
-            mx, my = x0 + (x1 - x0) * t, y0 + (y1 - y0) * t
-            nx, ny = -(y1 - y0), (x1 - x0)
-            ln = math.hypot(nx, ny) or 1
-            nx, ny = nx / ln, ny / ln
-            for side in (-1, 1):
-                edge = (mx + side * nx * size * 0.55, my + side * ny * size * 0.55)
-                inner = (mx + side * nx * size * 0.12, my + side * ny * size * 0.12 - 1)
-                sp.cut(sp.line_pixels([edge, inner]))
-        if size >= 16:
-            mx, my = x0 + (x1 - x0) * 0.5, y0 + (y1 - y0) * 0.5
-            sp.cut({(round(mx - 2), round(my)), (round(mx + 2), round(my - 1))})
+    # (lean, petiole height, leaf size, age 0=young..1=old)
+    leaves = [(-1.0, 26, 27, 0.9), (0.95, 22, 25, 0.8), (-0.42, 48, 31, 1.0), (0.4, 42, 29, 0.95),
+              (0.05, 58, 18, 0.35), (-0.12, 30, 12, 0.08)]
+    leaves.sort(key=lambda l: -abs(l[0]))  # outer (back) leaves first
+    for lean, h, size, age in leaves:
+        lean += rnd.uniform(-0.1, 0.1)
+        h *= rnd.uniform(0.92, 1.08)
+        bx = sx + rnd.uniform(-3, 3)
+        tip = (bx + math.sin(lean) * h * 0.8, sy - math.cos(lean) * h)
+        pet = curve((bx, sy), (bx + math.sin(lean) * h * 0.1, sy - h * 0.8), tip)
+        sp.stroke(pet, STEM, 1, 4, separate=True)
+        # the blade faces us, tipping outwards from the end of its petiole
+        blade_ang = lean * 1.25 + (0.2 if lean >= 0 else -0.2) * age
+        lf = leaf(tip[0], tip[1] + size * 0.22, size * 1.1, size * 0.95, blade_ang, "heart", droop=0.12 + 0.18 * age,
+                  skew=rnd.uniform(-0.1, 0.1), n=28)
+        rmp = leaf_ramp(rnd, "#357f38", young=age < 0.3)
+        cells = sp.leaf(lf, rmp, back=abs(lean) > 0.8, gloss=0.06)
+        if var and age > 0.3:  # 'Albo': creamy sectors on some leaves, marbling on others
+            (x0, y0), (nx, ny), _ = at(lf, 0.5)
+            side = rnd.choice((-1, 1))
+            if rnd.random() < 0.5:
+                sp.recolour({c for c in cells if ((c[0] - x0) * nx + (c[1] - y0) * ny) * side > 0}, CREAM, 1)
+            else:
+                sp.recolour(marbled(cells, rnd, 0.5, 3.0), CREAM, 1)
+        # fenestrations grow with age: deep open slits from the edge almost to the midrib, then holes
+        slits = round(age * 3.4)
+        for k in range(slits):
+            t = 0.2 + 0.6 * (k + 0.5) / max(1, slits) + rnd.uniform(-0.04, 0.04)
+            (mx, my), (nx, ny), w = at(lf, t)
+            (mx2, my2), _, _ = at(lf, min(0.98, t + 0.07))
+            for s_ in (-1, 1):
+                if rnd.random() < 0.12:
+                    continue
+                depth = rnd.uniform(0.62, 0.82)
+                edge = (mx2 + s_ * nx * (w + 2), my2 + s_ * ny * (w + 2))
+                inner = (mx + s_ * nx * w * (1 - depth), my + s_ * ny * w * (1 - depth))
+                sp.cut(sp.raster_line([edge, inner], 2 if size > 24 else 1))
+            if age > 0.6 and 0 < k < slits - 1:  # a row of small holes near the midrib
+                for s_ in (-1, 1):
+                    if rnd.random() < 0.6:
+                        hx, hy = mx + s_ * nx * w * 0.28, my + s_ * ny * w * 0.28
+                        sp.cut({(round(hx), round(hy)), (round(hx), round(hy) - 1)})
 
 
-def pothos(sp, rnd, var, philo=False):
+def trailing(sp, rnd, var, base, kind, size, philo=False):
     sx, sy = SOIL
-    rmp = ramp("#2f7d3a" if philo else "#4a9a3f")
-    back = ramp("#245f2e" if philo else "#3a7f35")
-    kind = "lance" if philo else "heart"
-    vines = [(-1, 30), (1, 32), (-0.6, 20), (0.7, 22)]
-    for side, length in vines:  # trailing vines over the pot rim
-        pts = curve((sx + side * 3, sy - 2), (sx + side * 16, sy - 4), (sx + side * 14, sy - 2 + length))
-        sp.stroke(pts, STEM, 1, SHADOW)
-        for i, t in enumerate((0.25, 0.5, 0.72, 0.92)):
+    # vines of different lengths spilling over the rim; one long, the rest shorter
+    vines = [(-1, rnd.uniform(34, 40)), (1, rnd.uniform(18, 24)), (-0.7, rnd.uniform(12, 18)),
+             (0.8, rnd.uniform(26, 32)), (-0.2, rnd.uniform(8, 12))]
+    var_ramp = YELLOW if not philo else ramp("#bcd65a")
+    for side, length in vines:
+        start = (sx + side * rnd.uniform(4, 9), sy - 1)
+        end = (start[0] + side * rnd.uniform(8, 14), sy + length)
+        pts = curve(start, (start[0] + side * rnd.uniform(9, 14), sy - rnd.uniform(1, 4)), end, 20)
+        sp.stroke(pts, STEM, 1, 4)
+        t = 0.15
+        k = 0
+        while t < 0.98:
             p = pts[int(t * (len(pts) - 1))]
-            ang = side * (1.9 + rnd.uniform(-0.3, 0.3)) if i % 2 else side * (1.2 + rnd.uniform(-0.2, 0.2))
-            poly, rib = leaf_shape(p[0], p[1], 9 if not philo else 10, 9 if not philo else 6, ang, kind, 10)
-            cells = sp.leaf(poly, back if i % 2 else rmp, rib)
+            ang = side * (2.2 if k % 2 else 1.3) + rnd.uniform(-0.3, 0.3)
+            sz = size * rnd.uniform(0.7, 1.0) * (1 - 0.3 * t)
+            lf = leaf(p[0], p[1], sz, sz * (0.95 if not philo else 0.62), ang, kind, droop=0.5,
+                      skew=rnd.uniform(-0.15, 0.15))
+            cells = sp.leaf(lf, leaf_ramp(rnd, base, young=t > 0.85), back=k % 3 == 1)
             if var:
-                sp.dots({c for c in cells if rnd.random() < 0.3}, YELLOW if not philo else (190, 214, 92, 255))
-    crown = ((-0.9, 10), (0.85, 10), (-0.45, 20), (0.4, 19), (0.0, 26), (-0.2, 13), (0.25, 14))
-    for ang, h in crown:  # an upright crown of leaves on short stems
-        base = (sx + math.sin(ang) * h * 0.5, sy - h)
-        sp.stroke([(sx, sy - 1), base], STEM, 1, SHADOW)
-        poly, rib = leaf_shape(base[0], base[1] + 2, 12 if not philo else 13, 11 if not philo else 7, ang, kind, 12)
-        cells = sp.leaf(poly, rmp, rib)
+                if philo:  # 'Brasil': a lime streak down the middle
+                    (x0, y0), (nx, ny), _ = at(lf, 0.5)
+                    sp.recolour({c for c in cells if abs((c[0] - x0) * nx + (c[1] - y0) * ny) < 1.2}, var_ramp)
+                else:      # 'Marble Queen': creamy marbling
+                    sp.recolour(marbled(cells, rnd, 0.45, 1.8), CREAM if rnd.random() < 0.6 else var_ramp)
+            t += rnd.uniform(0.16, 0.24)
+            k += 1
+    crown = [(-0.85, 12), (0.8, 13), (-0.4, 22), (0.45, 20), (0.05, 28), (-0.15, 15), (0.25, 16)]
+    rnd.shuffle(crown)
+    crown.sort(key=lambda c: -abs(c[0]))
+    for ang, h in crown:
+        ang += rnd.uniform(-0.15, 0.15)
+        h *= rnd.uniform(0.85, 1.15)
+        base_pt = (sx + math.sin(ang) * h * 0.55, sy - h)
+        sp.stroke(curve((sx, sy), (sx + math.sin(ang) * h * 0.2, sy - h * 0.6), base_pt), STEM, 1, 4)
+        sz = size * rnd.uniform(1.15, 1.45)
+        lf = leaf(base_pt[0], base_pt[1] + 2, sz, sz * (0.95 if not philo else 0.6), ang * 1.4, kind, droop=0.7,
+                  skew=rnd.uniform(-0.15, 0.15))
+        cells = sp.leaf(lf, leaf_ramp(rnd, base, young=h > 25), gloss=0.05)
         if var:
-            sp.dots({c for c in cells if rnd.random() < 0.3}, YELLOW if not philo else (190, 214, 92, 255))
+            if philo:
+                (x0, y0), (nx, ny), _ = at(lf, 0.5)
+                sp.recolour({c for c in cells if abs((c[0] - x0) * nx + (c[1] - y0) * ny) < 1.4}, var_ramp)
+            else:
+                sp.recolour(marbled(cells, rnd, 0.45, 2.2), CREAM if rnd.random() < 0.6 else var_ramp)
+
+
+def pothos(sp, rnd, var):
+    trailing(sp, rnd, var, "#4f9a42", "heart", 9)
+
+
+def philodendron(sp, rnd, var):
+    trailing(sp, rnd, var, "#2f7438", "heart", 9, philo=True)
 
 
 def snake_plant(sp, rnd, var):
     sx, sy = SOIL
-    body = ramp("#3d6b3f")
-    edge = ramp("#d8bf4a")
-    blades = [(-9, -0.18, 26), (-4, -0.06, 38), (1, 0.02, 44), (6, 0.1, 34), (10, 0.22, 24), (-1, -0.12, 30)]
-    for dx, ang, h in blades:
-        bx = sx + dx
-        if var:
-            poly, rib = leaf_shape(bx, sy, h, 8, ang, "blade", 14)
-            sp.leaf(poly, edge, rib, flat=True)
-            poly, rib = leaf_shape(bx, sy - 1, h - 2, 5, ang, "blade", 14)
-            cells = sp.leaf(poly, body, rib, separate=False)
+    body = "#3f6b42"
+    blades = [(-11, -0.2, 34, 9), (-6, -0.08, 52, 10), (-1, 0.03, 60, 11), (4, 0.12, 46, 10), (9, 0.24, 30, 8),
+              (1, -0.15, 38, 9), (13, 0.32, 18, 7)]
+    for dx, ang, h, w in blades:
+        ang += rnd.uniform(-0.06, 0.06)
+        h *= rnd.uniform(0.9, 1.08)
+        bx = sx + dx * 0.8
+        rmp = leaf_ramp(rnd, body)
+        if var:  # 'Laurentii': golden margins
+            lf = leaf(bx, sy, h, w, ang, "blade", droop=rnd.uniform(-0.05, 0.08), skew=rnd.uniform(-0.1, 0.1))
+            sp.leaf(lf, ramp(shift("#d6bd4c", rnd.uniform(-0.01, 0.01))))
+            lf2 = leaf(bx, sy - 1, h - 3, w * 0.62, ang, "blade", droop=0)
+            cells = sp.leaf(lf2, rmp, separate=False)
         else:
-            poly, rib = leaf_shape(bx, sy, h, 7, ang, "blade", 14)
-            cells = sp.leaf(poly, body, rib)
-        for y in range(int(sy - h + 4), sy - 2, 3):  # zigzag bands
-            sp.dots({c for c in cells if c[1] == y and (c[0] + y) % 2 == 0}, body[SHADOW])
+            lf = leaf(bx, sy, h, w, ang, "blade", droop=rnd.uniform(-0.05, 0.08), skew=rnd.uniform(-0.1, 0.1))
+            cells = sp.leaf(lf, rmp)
+        # wavy grey-green cross bands, uneven like the real thing
+        for k in range(int(h / 4)):
+            y0 = sy - 3 - k * rnd.uniform(3.2, 4.6)
+            band = {c for c in cells if abs(c[1] - (y0 + 1.2 * math.sin(c[0] * 0.9 + k))) < 0.7}
+            sp.recolour(band, ramp(shift(body, 0.02, -0.18, 0.18)), 0)
 
 
 def zz_plant(sp, rnd, var):
     sx, sy = SOIL
-    rmp = ramp("#2f6b35")
-    for ang, h in ((-0.6, 30), (-0.2, 40), (0.25, 38), (0.6, 28)):
-        tip = (sx + math.sin(ang) * h * 0.8, sy - math.cos(ang) * h)
-        pts = curve((sx, sy), (sx + math.sin(ang) * h * 0.25, sy - h * 0.55), tip)
-        sp.stroke(pts, ramp("#4c7a37"), 1, BASE)
-        for k, t in enumerate((0.35, 0.5, 0.65, 0.8, 0.95)):
+    stems = [(-0.75, 34), (-0.3, 50), (0.15, 56), (0.5, 44), (0.9, 26), (-0.05, 30)]
+    for lean, h in stems:
+        lean += rnd.uniform(-0.1, 0.1)
+        h *= rnd.uniform(0.9, 1.1)
+        tip = (sx + math.sin(lean) * h * 0.85, sy - math.cos(lean) * h)
+        pts = curve((sx + lean * 3, sy), (sx + math.sin(lean) * h * 0.2, sy - h * 0.6), tip, 18)
+        sp.stroke(pts, ramp("#58743a"), 2 if h > 40 else 1, 4)
+        n = int(h / 7)
+        for k in range(n):
+            t = 0.3 + 0.7 * (k + 1) / n
             p = pts[int(t * (len(pts) - 1))]
-            for side in (-1, 1):
-                if t > 0.9 and side == 1:
-                    continue
-                poly, rib = leaf_shape(p[0], p[1], 6, 4, ang + side * 1.0, "oval", 8)
-                cells = sp.leaf(poly, rmp, rib)
-                if var and rnd.random() < 0.45:
-                    sp.dots(cells, CREAM)
+            for s in (-1, 1):
+                if k == n - 1 and s == 1:
+                    s = 0
+                ang = lean + s * rnd.uniform(0.8, 1.15) if s else lean
+                lf = leaf(p[0], p[1], rnd.uniform(7, 9), rnd.uniform(4.5, 5.5), ang, "oval", droop=0.25 * s,
+                          skew=rnd.uniform(-0.15, 0.15))
+                cells = sp.leaf(lf, leaf_ramp(rnd, "#2c6233", young=t > 0.9), gloss=0.14)
+                if var and rnd.random() < 0.4:
+                    sp.recolour(cells, CREAM, 0)
+                if s == 0:
+                    break
 
 
 def peace_lily(sp, rnd, var):
     sx, sy = SOIL
-    rmp = ramp("#2e6e3a")
-    for ang, h in ((-0.9, 22), (0.9, 22), (-0.45, 30), (0.45, 30), (-0.1, 34), (0.2, 32)):
-        poly, rib = leaf_shape(sx + ang * 4, sy, h, 9, ang, "lance", 14)
-        cells = sp.leaf(poly, rmp, rib)
-        if var:
-            sp.dots({c for c in cells if rnd.random() < 0.18}, CREAM)
-    white = ramp("#f2f0e6")
-    for ang, h in ((-0.15, 40), (0.3, 36)):
-        top = (sx + math.sin(ang) * h * 0.6, sy - h)
-        sp.stroke([(sx, sy - 6), top], STEM, 1, BASE)
-        poly, rib = leaf_shape(top[0], top[1] + 4, 9, 6, ang * 0.5, "oval", 10)
-        sp.leaf(poly, white, rib)
-        sp.dots({(round(top[0]), round(top[1]) - 1), (round(top[0]), round(top[1]))}, (226, 200, 90, 255))
+    leaves = [(-1.0, 30), (0.95, 32), (-0.6, 40), (0.55, 42), (-0.2, 46), (0.2, 44), (-0.4, 36), (0.75, 30)]
+    rnd.shuffle(leaves)
+    leaves.sort(key=lambda l: -abs(l[0]))
+    for ang, h in leaves:
+        ang += rnd.uniform(-0.1, 0.1)
+        stem_top = (sx + math.sin(ang) * 8, sy - 10)
+        sp.stroke([(sx, sy), stem_top], STEM, 1, 4)
+        lf = leaf(stem_top[0], stem_top[1], h * rnd.uniform(0.75, 0.9), rnd.uniform(10, 13), ang * 1.2, "lance",
+                  droop=rnd.uniform(0.7, 1.25), skew=rnd.uniform(-0.15, 0.15))
+        cells = sp.leaf(lf, leaf_ramp(rnd, "#2f6e3c"), gloss=0.08)
+        if var:  # 'Domino': white flecks and streaks
+            sp.recolour(marbled(cells, rnd, 0.3, 1.2), WHITE, 0)
+    for lean, h in ((-0.12, 58), (0.28, 50), (-0.4, 44)):
+        if rnd.random() < 0.25:
+            continue
+        lean += rnd.uniform(-0.05, 0.05)
+        top = (sx + math.sin(lean) * h * 0.6, sy - h)
+        sp.stroke(curve((sx, sy), (sx + math.sin(lean) * h * 0.2, sy - h * 0.5), top), STEM, 1, 5)
+        spathe = leaf(top[0], top[1] + 7, 12, 8, lean * 0.5 + rnd.uniform(-0.2, 0.2), "oval", droop=0.15)
+        sp.leaf(spathe, WHITE, light=0.08)
+        spadix = sp.raster_line([(top[0], top[1] + 4), (top[0] + 0.5, top[1] + 0.5)], 2)
+        for c in spadix:
+            sp.put(c, ramp("#e6d690"), 6 + (c[0] < top[0]))
 
 
 def fiddle_leaf(sp, rnd, var):
     sx, sy = SOIL
-    trunk = ramp("#7a5a3a")
-    sp.stroke([(sx, sy), (sx - 1, sy - 22), (sx + 1, sy - 38)], trunk, 2, BASE)
-    rmp = ramp("#3a7a33")
-    spots = [(-1, 0.25, -1.2), (1, 0.35, 1.1), (-1, 0.5, -0.9), (1, 0.6, 0.8), (-1, 0.75, -0.6), (1, 0.82, 0.5),
-             (0, 0.98, 0.0)]
-    for side, t, ang in spots:
-        p = (sx + side * 1, sy - 40 * t)
-        poly, rib = leaf_shape(p[0], p[1], 12, 10, ang, "fiddle", 14)
-        cells = sp.leaf(poly, rmp, rib)
+    trunk = ramp("#7d5f40")
+    pts = curve((sx, sy), (sx - 3, sy - 30), (sx + 2, sy - 58), 20)
+    sp.stroke(pts, trunk, 2, 4)
+    t = 0.15
+    side = rnd.choice((-1, 1))
+    while t < 0.97:
+        p = pts[int(t * (len(pts) - 1))]
+        ang = side * rnd.uniform(0.7, 1.35) * (1.2 - t)
+        size = rnd.uniform(19, 24) * (0.8 + 0.3 * (1 - abs(t - 0.65)))
+        lf = leaf(p[0], p[1], size, size * 0.8, ang, "fiddle", droop=rnd.uniform(0.1, 0.35),
+                  skew=rnd.uniform(-0.15, 0.15))
+        rmp = leaf_ramp(rnd, "#3a7632", young=t > 0.85)
+        cells = sp.leaf(lf, rmp, gloss=0.07)
+        for k in range(1, 4):  # lighter side veins
+            (mx, my), (nx, ny), w = at(lf, 0.25 + k * 0.2)
+            for s in (-1, 1):
+                sp.recolour(sp.raster_line([(mx, my), (mx + s * nx * w * 0.8, my + s * ny * w * 0.8 - 1.5)]) & cells,
+                            rmp, 1.5)
         if var:
-            sp.dots({c for c in cells if (c[0] - p[0]) ** 2 + (c[1] - p[1] + 6) ** 2 > 22 and rnd.random() < 0.7},
-                    CREAM)
+            sp.recolour(marbled(cells, rnd, 0.35, 2.4), CREAM, 0)
+        side = -side
+        t += rnd.uniform(0.13, 0.2) * (1.2 - t * 0.5)
+    lf = leaf(pts[-1][0], pts[-1][1] + 2, 15, 11, rnd.uniform(-0.15, 0.15), "fiddle", droop=0.1)
+    sp.leaf(lf, leaf_ramp(rnd, "#3a7632", young=True))
 
 
 def boston_fern(sp, rnd, var):
     sx, sy = SOIL
-    rmp = ramp("#4f9a3c")
-    dark = ramp("#3b7d33")
-    for k in range(13):
-        ang = -1.5 + 3.0 * k / 12
-        length = 22 + 8 * math.cos(ang) + rnd.uniform(-2, 2)
-        tip = (sx + math.sin(ang) * length * 1.05, sy - math.cos(ang) * length * 0.8 + abs(ang) * 9)
-        ctrl = (sx + math.sin(ang) * length * 0.5, sy - length * 0.9)
-        pts = curve((sx, sy - 1), ctrl, tip, 14)
-        r = dark if k % 2 else rmp
-        sp.stroke(pts, r, 1, SHADOW, separate=True)
-        for i in range(2, len(pts) - 1):  # leaflets: short strokes either side, shrinking to the tip
-            x, y = pts[i]
-            px, py = pts[i - 1]
-            dx, dy = x - px, y - py
-            ln = math.hypot(dx, dy) or 1
-            nx, ny = -dy / ln, dx / ln
-            size = 3.2 * (1 - i / len(pts)) + 1
-            for side in (-1, 1):
-                end = (x + side * nx * size + dx * 0.4, y + side * ny * size + dy * 0.4)
-                sp.stroke([(x, y), end], r, 1, LIGHT if side * (nx + ny) < 0 else BASE)
+    n = 17
+    fronds = []
+    for k in range(n):
+        ang = -1.55 + 3.1 * k / (n - 1) + rnd.uniform(-0.08, 0.08)
+        fronds.append((abs(ang), ang))
+    fronds.sort(reverse=True)  # outer, drooping fronds behind
+    for _, ang in fronds:
+        length = (30 + 10 * math.cos(ang)) * rnd.uniform(0.85, 1.12)
+        droop = 1.1 + 0.6 * abs(math.sin(ang))
+        rachis = leaf(sx + math.sin(ang) * 2, sy, length, 1, ang * 0.7, "strap", droop=droop * rnd.uniform(0.8, 1.1))
+        rmp = leaf_ramp(rnd, "#4c9640", young=abs(ang) < 0.3)
+        mid = rachis["mid"]
+        for i in range(2, len(mid) - 1):  # leaflets along the frond, shrinking to the tip
+            (x, y), (nx, ny), _ = at(rachis, i / (len(mid) - 1))
+            t = i / len(mid)
+            size = 4.2 * (1 - t ** 1.3) + 1.2
+            for s in (-1, 1):
+                end = (x + s * nx * size + (mid[i][0] - mid[i - 1][0]) * 0.7,
+                       y + s * ny * size + (mid[i][1] - mid[i - 1][1]) * 0.7)
+                for c in sp.raster_line([(x, y), end]):
+                    lit = (s * nx * -0.7 + s * ny * -0.7) > 0
+                    sp.put(c, rmp, 4.5 + (1.6 if lit else 0) + 1.2 * (1 - y / CH) + rnd.uniform(-0.6, 0.6))
+        for c in sp.raster_line(mid):
+            sp.put(c, rmp, 3)
 
 
 def echeveria(sp, rnd, var):
-    sx, sy = SOIL[0], SOIL[1] + 2
-    rmp = ramp("#8fbcae")
-    back = ramp("#6f9e92")
-    pink = (222, 150, 170, 255)
-    for ring, (count, spread, length, width, r) in enumerate(((7, 1.55, 12, 7, back), (6, 1.15, 11, 7, rmp),
-                                                              (5, 0.7, 9, 6, rmp), (3, 0.3, 7, 5, rmp))):
-        for i in range(count):
-            a = -spread + 2 * spread * i / (count - 1)
-            poly, rib = leaf_shape(sx + math.sin(a) * 2, sy - 2, length, width, a, "fleshy", 10)
-            cells = sp.leaf(poly, r, rib)
-            if ring < 2:
-                tip = rot([(sx + math.sin(a) * 2, sy - 2 - length + 1)], sx + math.sin(a) * 2, sy - 2, a)[0]
-                sp.dots({(round(tip[0]), round(tip[1]))}, pink)
+    def rosette(cx, cy, scale):
+        rings = ((8, 1.6, 15, 9, -0.1), (7, 1.2, 14, 9, 0.0), (6, 0.8, 11, 8, 0.05), (4, 0.4, 8, 6, 0.1))
+        for count, spread, ln, wd, light in rings:
+            for i in range(count):
+                a = -spread + 2 * spread * i / (count - 1) + rnd.uniform(-0.08, 0.08)
+                lf = leaf(cx + math.sin(a) * 2 * scale, cy, ln * scale * rnd.uniform(0.9, 1.05), wd * scale, a,
+                          "fleshy", droop=0.25 * abs(math.sin(a)))
+                rmp = ramp(shift("#8fbcae", rnd.uniform(-0.01, 0.01), 0, rnd.uniform(-0.03, 0.03)))
+                cells = sp.leaf(lf, rmp, light=light)
+                if spread > 1.0:  # blushing tips
+                    sp.recolour({c for c in cells if (c[0] - lf["mid"][-1][0]) ** 2 + (c[1] - lf["mid"][-1][1]) ** 2
+                                 < (2.6 * scale) ** 2}, ramp("#d99aaa"))
+    rosette(SOIL[0] + 15, SOIL[1] + 1, 0.55)  # a little offset ("chick")
+    rosette(SOIL[0] - 2, SOIL[1] + 1, 1.0)
 
 
 def barrel_cactus(sp, rnd, var):
     sx, sy = SOIL
-    rmp = ramp("#4f8f45")
-    cx, cy, rx, ry = sx, sy - 11, 12, 11
-    body = sp.polygon([(cx + math.cos(a) * rx, cy + math.sin(a) * ry) for a in (k / 40 * math.tau for k in range(40))])
-    sp.separate(body)
-    for (x, y) in body:  # ribs: vertical stripes bending with the ball; light from the left
-        u = (x - cx) / rx
-        rib = round((math.asin(max(-1, min(1, u))) / (math.pi / 2)) * 5)
-        tone = BASE
-        if u < -0.25:
-            tone = LIGHT
-        if u > 0.45:
-            tone = SHADOW
-        if abs(((math.asin(max(-1, min(1, u))) / (math.pi / 2)) * 5) - rib) < 0.18:
-            tone = max(OUTLINE + 1, tone - 1)
-        sp.px[(x, y)] = rmp[tone]
-        sp.mat[(x, y)] = rmp
-    spine = (240, 214, 110, 255)
+    rmp = ramp("#4d8c46")
+    cx, cy, rx, ry = sx - 1, sy - 15, 17, 16
+    body = sp.raster([(cx + math.cos(a) * rx * (1 + 0.03 * math.sin(3 * a)),
+                       cy + math.sin(a) * ry * (1 - 0.06 * (math.sin(a) > 0))) for a in
+                      (k / 60 * math.tau for k in range(60))])
     for (x, y) in body:
-        if (y - cy + 20) % 3 == 0 and (x - cx) % 3 == 1 and rnd.random() < 0.7:
-            sp.px[(x, y)] = spine
-    for x in range(cx - 4, cx + 5):  # woolly yellow crown
-        for y in range(cy - ry - 1, cy - ry + 2):
-            if (x - cx) ** 2 / 20 + (y - (cy - ry)) ** 2 / 2 <= 1:
-                sp.px[(x, y)] = (236, 210, 120, 255)
-                sp.mat[(x, y)] = rmp
+        u = max(-1, min(1, (x - cx) / rx))
+        w = max(-1, min(1, (y - cy) / ry))
+        theta = math.asin(u)
+        ribpos = (theta / (math.pi / 2)) * 6.5 + 0.3
+        groove = abs(ribpos - round(ribpos))
+        b = 0.62 - 0.3 * u - 0.18 * w - (0.22 if groove < 0.16 else 0) + (0.1 if groove > 0.4 else 0)
+        sp.put((x, y), rmp, 1 + b * 8)
+    for (x, y) in body:  # golden spines along the ridges
+        u = max(-1, min(1, (x - cx) / rx))
+        ribpos = (math.asin(u) / (math.pi / 2)) * 6.5 + 0.3
+        if abs(ribpos - round(ribpos)) > 0.42 and (y + round(ribpos) * 2) % 3 == 0 and rnd.random() < 0.8:
+            sp.put((x, y), ramp("#e6c25e"), rnd.uniform(5, 8))
+    for (x, y) in sp.raster([(cx + math.cos(a) * 6, cy - ry + 1 + math.sin(a) * 2.2) for a in
+                             (k / 24 * math.tau for k in range(24))]):
+        sp.put((x, y), ramp("#e8d39a"), rnd.uniform(5, 8))  # woolly crown
 
 
 def orchid(sp, rnd, var):
     sx, sy = SOIL
-    rmp = ramp("#3d7a3a")
-    for ang, ln in ((-1.75, 14), (1.65, 15), (-1.2, 12), (1.15, 12)):
-        poly, rib = leaf_shape(sx, sy - 1, ln, 7, ang, "oval", 12)
-        sp.leaf(poly, rmp, rib)
-    stalk = ramp("#5a7a3a")
-    spike = curve((sx + 1, sy - 3), (sx + 2, sy - 38), (sx + 14, sy - 34), 16)
-    sp.stroke(spike, stalk, 1, BASE)
-    petal = ramp("#f0c9dc")
-    centre = (196, 64, 120, 255)
-    for t in (0.55, 0.7, 0.84, 0.97):
+    for ang, ln, w in ((-1.85, 22, 11), (1.75, 24, 12), (-1.35, 19, 10), (1.3, 17, 9)):
+        lf = leaf(sx + math.sin(ang) * 1.5, sy - 2, ln * rnd.uniform(0.9, 1.08), w, ang, "oval",
+                  droop=rnd.uniform(0.3, 0.6), skew=rnd.uniform(-0.12, 0.12))
+        sp.leaf(lf, leaf_ramp(rnd, "#3c7a3c"), gloss=0.12)
+    root = curve((sx - 4, sy - 2), (sx - 12, sy + 2), (sx - 14, sy + 10), 10)  # a silvery aerial root
+    sp.stroke(root, ramp("#a9b8a0"), 1, 5)
+    spike = curve((sx + 1, sy - 4), (sx + 4, sy - 60), (sx + 24, sy - 52), 24)
+    sp.stroke(spike, ramp("#5f7d3c"), 1, 4)
+    petal = ramp("#f2cfe0", warm=0.02)
+    lip = ramp("#c4497f")
+    flowers = (0.5, 0.63, 0.75, 0.86)
+    for k, t in enumerate(flowers):
         x, y = spike[int(t * (len(spike) - 1))]
-        y += 3
-        flower = sp.polygon([(x + math.cos(a) * 3.2 * (1 + 0.35 * math.cos(5 * a)),
-                              y + math.sin(a) * 3.2 * (1 + 0.35 * math.cos(5 * a))) for a in
-                             (k / 30 * math.tau for k in range(30))])
-        sp.separate(flower)
-        for c in flower:
-            tone = LIGHT if (c[0] - x) + (c[1] - y) < 0 else BASE
-            sp.px[c] = petal[tone]
-            sp.mat[c] = petal
-        sp.dots({(round(x), round(y))}, centre)
+        y += 5
+        r = 5.2 - k * 0.5
+        for a0 in (0, math.tau / 5, 2 * math.tau / 5, 3 * math.tau / 5, 4 * math.tau / 5):  # five petals
+            pet = leaf(x, y, r, r * (0.95 if a0 in (math.tau / 5, 4 * math.tau / 5) else 0.6), a0 + rnd.uniform(-0.1, 0.1),
+                       "oval", n=10)
+            sp.leaf(pet, petal, light=0.05, separate=False)
+        for c in sp.raster([(x + math.cos(a) * 1.6, y + 1 + math.sin(a) * 1.4) for a in
+                            (q / 12 * math.tau for q in range(12))]):
+            sp.put(c, lip, 5)
+    for t in (0.94, 0.99):  # buds at the end of the spike
+        x, y = spike[int(t * (len(spike) - 1))]
+        for c in sp.raster([(x + math.cos(a) * 1.6, y + 2 + math.sin(a) * 1.8) for a in
+                            (q / 10 * math.tau for q in range(10))]):
+            sp.put(c, ramp("#cfe0b0"), 6)
 
 
 def spider_plant(sp, rnd, var):
     sx, sy = SOIL
-    rmp = ramp("#5aa54a")
-    stripe = CREAM if var else None
-    for k in range(14):
-        ang = -1.45 + 2.9 * k / 13 + rnd.uniform(-0.05, 0.05)
-        length = 16 + 9 * math.cos(ang) + rnd.uniform(-2, 2)
-        tip = (sx + math.sin(ang) * length * 1.1, sy - math.cos(ang) * length * 0.7 + abs(ang) ** 2 * 7)
-        pts = curve((sx, sy), (sx + math.sin(ang) * length * 0.45, sy - length * 0.9), tip, 14)
-        sp.stroke(pts, rmp, 2, LIGHT if ang < 0 else BASE, separate=True)
-        if stripe:
-            sp.dots(set(sp.line_pixels(pts[2:-2])), stripe)
-    runner = curve((sx + 2, sy - 6), (sx + 22, sy - 14), (sx + 24, sy + 14), 14)  # a baby on a runner
-    sp.stroke(runner, ramp("#9a9a5a"), 1, BASE)
-    bx, by = runner[-1]
-    for a in (-0.9, -0.3, 0.3, 0.9):
-        poly, rib = leaf_shape(bx, by, 6, 2, a, "lance", 6)
-        sp.leaf(poly, rmp, rib)
+    n = 19
+    order = sorted(range(n), key=lambda k: -abs(k - n / 2))
+    for k in order:
+        ang = -1.5 + 3.0 * k / (n - 1) + rnd.uniform(-0.07, 0.07)
+        length = (24 + 10 * math.cos(ang)) * rnd.uniform(0.8, 1.15)
+        lf = leaf(sx + math.sin(ang) * 2, sy, length, rnd.uniform(3.2, 4.2), ang * 0.55, "strap",
+                  droop=rnd.uniform(1.3, 2.1) * (0.6 + abs(math.sin(ang))))
+        cells = sp.leaf(lf, leaf_ramp(rnd, "#5aa04a", young=abs(ang) < 0.35), separate=True)
+        if var:  # 'Vittatum': a creamy stripe down the middle
+            sp.recolour({c for c in cells if any(abs(c[0] - mx) + abs(c[1] - my) < 0.9 for mx, my in lf["mid"])},
+                        CREAM, 1)
+    for side, reach in ((1, 30), (-1, 22)):  # runners with babies dangling over the pot
+        if side == -1 and rnd.random() < 0.4:
+            continue
+        runner = curve((sx + side * 3, sy - 6), (sx + side * reach, sy - 18), (sx + side * (reach + 4), sy + 20), 18)
+        sp.stroke(runner, ramp("#a8a86a"), 1, 5)
+        bx, by = runner[-1]
+        for a in (-1.1, -0.5, 0.0, 0.6, 1.2):
+            lf = leaf(bx, by, rnd.uniform(5, 7), 2.4, a, "strap", droop=1.0)
+            cells = sp.leaf(lf, leaf_ramp(rnd, "#5aa04a", young=True))
+            if var:
+                sp.recolour({c for c in cells if any(abs(c[0] - mx) + abs(c[1] - my) < 0.6 for mx, my in lf["mid"])},
+                            CREAM, 1)
 
 
 def rubber_plant(sp, rnd, var):
     sx, sy = SOIL
-    sp.stroke([(sx, sy), (sx, sy - 40)], ramp("#5d3b2e"), 2, BASE)
-    rmp = ramp("#2a4a34") if not var else ramp("#4e7a4a")
-    for side, t, ang in ((-1, 0.2, -1.3), (1, 0.32, 1.2), (-1, 0.48, -1.0), (1, 0.6, 0.9), (-1, 0.74, -0.6),
-                         (1, 0.84, 0.5)):
-        p = (sx, sy - 40 * t)
-        poly, rib = leaf_shape(p[0], p[1], 13, 9, ang, "oval", 14)
-        cells = sp.leaf(poly, rmp, rib)
-        if var:  # 'Tineke': cream and pink margins
-            edge = {c for c in cells if any(n not in cells for n in ((c[0] + 1, c[1]), (c[0] - 1, c[1]),
-                                                                       (c[0], c[1] + 1), (c[0], c[1] - 1)))}
-            sp.dots({c for c in cells if c not in edge and rnd.random() < 0.0}, CREAM)
-            sp.dots(edge, CREAM)
-    sp.dots({(sx, sy - 41), (sx, sy - 42), (sx + 1, sy - 42)}, (190, 70, 70, 255))  # red sheath at the tip
+    pts = curve((sx, sy), (sx + 2, sy - 30), (sx - 1, sy - 56), 20)
+    sp.stroke(pts, ramp("#5e3c30"), 2, 4)
+    base = "#2c4936" if not var else "#4f7d4a"
+    t, side = 0.14, rnd.choice((-1, 1))
+    while t < 0.95:
+        p = pts[int(t * (len(pts) - 1))]
+        ang = side * rnd.uniform(0.6, 1.3) * (1.15 - t * 0.6)
+        size = rnd.uniform(15, 19) * (0.85 + 0.2 * (1 - t))
+        lf = leaf(p[0], p[1], size, size * 0.62, ang, "oval", droop=rnd.uniform(0.2, 0.55), skew=rnd.uniform(-0.1, 0.1))
+        rmp = leaf_ramp(rnd, base)
+        cells = sp.leaf(lf, rmp, gloss=0.2)
+        if var:  # 'Tineke': cream and blush margins around a darker centre
+            edge = {c for c in cells if sum(n in cells for n in ((c[0] + 1, c[1]), (c[0] - 1, c[1]), (c[0], c[1] + 1),
+                                                                 (c[0], c[1] - 1), (c[0] + 2, c[1]), (c[0] - 2, c[1]))) < 6}
+            sp.recolour(edge, CREAM, 1)
+            sp.recolour({c for c in edge if rnd.random() < 0.25}, ramp("#e2b4b0"), 0)
+        side = -side
+        t += rnd.uniform(0.12, 0.18)
+    top = pts[-1]
+    sheath = leaf(top[0], top[1] + 1, 9, 3, rnd.uniform(-0.1, 0.1), "lance", droop=0.05)
+    sp.leaf(sheath, ramp("#b8564e"), light=0.05)  # the new leaf's red sheath
 
 
 def prayer_plant(sp, rnd, var):
     sx, sy = SOIL
-    rmp = ramp("#7fb35a")
-    blotch = ramp("#2f5a2e")[BASE]
-    vein = (190, 60, 70, 255)
-    for ang, h in ((-1.35, 8), (1.3, 8), (-0.9, 14), (0.85, 14), (-0.4, 18), (0.35, 18), (0.0, 12)):
-        base = (sx + math.sin(ang) * 3, sy - h * 0.5)
-        poly, rib = leaf_shape(base[0], base[1], 14, 8, ang * 1.1, "oval", 12)
-        cells = sp.leaf(poly, rmp, rib)
-        (x0, y0), (x1, y1) = rib
-        rib_cells = sp.line_pixels([(x0, y0), (x1, y1)])
-        sp.dots(rib_cells & cells, vein)
-        for t in (0.3, 0.5, 0.7):  # dark blotches between the side veins
-            mx, my = x0 + (x1 - x0) * t, y0 + (y1 - y0) * t
-            nx, ny = -(y1 - y0), (x1 - x0)
-            ln = math.hypot(nx, ny) or 1
-            for side in (-1, 1):
-                c = (round(mx + side * nx / ln * 2.5), round(my + side * ny / ln * 2.5))
-                if c in cells:
-                    sp.dots({c}, blotch)
+    leaves = [(-1.45, 8), (1.4, 9), (-1.05, 16), (0.95, 15), (-0.55, 22), (0.5, 21), (-0.1, 26), (0.2, 14), (1.2, 4)]
+    rnd.shuffle(leaves)
+    leaves.sort(key=lambda l: -abs(l[0]))
+    vein = ramp("#c4505a")
+    blotch = ramp("#2f5a30")
+    for ang, h in leaves:
+        ang += rnd.uniform(-0.1, 0.1)
+        base_pt = (sx + math.sin(ang) * 4, sy - h * 0.55)
+        sp.stroke([(sx, sy), base_pt], STEM, 1, 4)
+        ln = rnd.uniform(15, 19)
+        lf = leaf(base_pt[0], base_pt[1], ln, ln * 0.58, ang * 1.15, "oval", droop=rnd.uniform(0.25, 0.6),
+                  skew=rnd.uniform(-0.12, 0.12))
+        cells = sp.leaf(lf, leaf_ramp(rnd, "#86b860"), gloss=0.05)
+        sp.recolour(sp.raster_line(lf["mid"][1:-2]) & cells, vein, 0)
+        for k in range(1, 5):  # red herringbone veins and dark blotches between them
+            (mx, my), (nx, ny), w = at(lf, 0.18 + k * 0.17)
+            (mx2, my2), _, _ = at(lf, 0.26 + k * 0.17)
+            for s in (-1, 1):
+                sp.recolour(sp.raster_line([(mx, my), (mx2 + s * nx * w * 0.85, my2 + s * ny * w * 0.85)]) & cells, vein,
+                            -1)
+                c = (round(mx + s * nx * w * 0.55), round(my + s * ny * w * 0.55))
+                sp.recolour({c, (c[0] + 1, c[1])} & cells, blotch, 0)
 
 
 def aloe(sp, rnd, var):
-    sx, sy = SOIL
-    rmp = ramp("#7aa58a")
-    for ang, h, w in ((-1.0, 20, 6), (1.0, 20, 6), (-0.6, 28, 7), (0.65, 27, 7), (-0.25, 34, 7), (0.2, 36, 7),
-                      (0.0, 22, 6)):
-        poly, rib = leaf_shape(sx + ang * 3, sy, h, w, ang, "blade", 14)
-        cells = sp.leaf(poly, rmp, rib)
-        sp.dots({c for c in cells if rnd.random() < 0.12}, (226, 236, 222, 255))  # white speckles
-        (x0, y0), (x1, y1) = rib
-        for t in (0.3, 0.5, 0.7):  # tiny teeth on the edge
-            mx, my = x0 + (x1 - x0) * t, y0 + (y1 - y0) * t
-            nx, ny = -(y1 - y0), (x1 - x0)
-            ln = math.hypot(nx, ny) or 1
-            c = (round(mx + nx / ln * (w / 2 + 0.6)), round(my + ny / ln * (w / 2 + 0.6)))
-            sp.px[c] = rmp[LIGHT]
-            sp.mat[c] = rmp
+    def rosette(cx, scale):
+        spears = [(-1.2, 22, 8), (1.15, 23, 8), (-0.75, 34, 9), (0.8, 31, 9), (-0.35, 44, 9), (0.3, 46, 9),
+                  (0.0, 30, 8), (-0.55, 18, 7)]
+        rnd.shuffle(spears)
+        spears.sort(key=lambda s: -abs(s[0]))
+        for ang, h, w in spears:
+            ang += rnd.uniform(-0.08, 0.08)
+            lf = leaf(cx + ang * 3 * scale, SOIL[1], h * scale * rnd.uniform(0.9, 1.08), w * scale, ang, "blade",
+                      droop=rnd.uniform(0.15, 0.55) * (1 if abs(ang) > 0.2 else 0.3), skew=rnd.uniform(-0.1, 0.1))
+            rmp = ramp(shift("#7ea68c", rnd.uniform(-0.01, 0.01), rnd.uniform(-0.04, 0.04), rnd.uniform(-0.04, 0.04)))
+            cells = sp.leaf(lf, rmp)
+            sp.recolour(marbled(cells, rnd, 0.2, 0.9), ramp("#dfe9df"), 0)  # white speckles
+            for t in (0.25, 0.4, 0.55, 0.7):  # tiny pale teeth on the margins
+                (mx, my), (nx, ny), ww = at(lf, t)
+                s = 1 if t * 10 % 2 < 1 else -1
+                sp.put((round(mx + s * nx * (ww + 0.8)), round(my + s * ny * (ww + 0.8))), rmp, 7)
+    rosette(SOIL[0] + 16, 0.45)  # a pup beside the mother plant
+    rosette(SOIL[0] - 2, 1.0)
 
 
 SPECIES = {
@@ -509,8 +686,7 @@ SPECIES = {
                              "Full sun. Water sparingly; barely at all in winter."),
     "moth-orchid": ("Moth orchid", "Phalaenopsis", orchid, None,
                     "Bright indirect light. Soak the bark weekly, then let it drain."),
-    "heartleaf-philodendron": ("Heartleaf philodendron", "Philodendron hederaceum",
-                               lambda sp, rnd, var: pothos(sp, rnd, var, philo=True), "Brasil",
+    "heartleaf-philodendron": ("Heartleaf philodendron", "Philodendron hederaceum", philodendron, "Brasil",
                                "Low to medium indirect light. Water when the top few cm are dry."),
     "spider-plant": ("Spider plant", "Chlorophytum comosum", spider_plant, "Vittatum",
                      "Bright indirect light. Water when the top of the soil is dry."),
@@ -523,92 +699,142 @@ SPECIES = {
 }
 
 
-# ---------------------------------------------------------------- pots
+# ---------------------------------------------------------------- pots (seen slightly from above)
 
 POT_COLOURS = {
-    "terracotta": {"natural": "#c8693f", "whitewashed": "#e3cbb4", "dark": "#7a4a36"},
-    "ceramic": {"white": "#ecebe4", "sage": "#9db89a", "blush": "#e8b4b0", "sky": "#9cbfd8", "charcoal": "#4a4d52",
-                "mustard": "#d8b04a"},
-    "basket": {"natural": "#c9a06a", "white": "#e8e0cf", "dark": "#6e5236"},
-    "hanging": {"white": "#ecebe4", "terracotta": "#c8693f", "sage": "#9db89a", "blush": "#e8b4b0"},
+    "terracotta": {"natural": "#c4673f", "whitewashed": "#e2cdb8", "dark": "#7d4c38"},
+    "ceramic": {"white": "#eceae2", "sage": "#9fb99b", "blush": "#e6b5ae", "sky": "#9fc0d6", "charcoal": "#55585e",
+                "mustard": "#d4ac4c"},
+    "basket": {"natural": "#c8a06c", "white": "#e7dfcd", "dark": "#74583a"},
+    "hanging": {"white": "#eceae2", "terracotta": "#c4673f", "sage": "#9fb99b", "blush": "#e6b5ae"},
 }
-SOIL_RAMP = ramp("#5a3d2b")
+SOIL_RAMP = ramp("#5c3f2c")
+POT_W = 44
+RIM_RY = 4.0   # half-height of the rim ellipse
 
 
-def pot(style, colour):
-    """Returns the pot image and the soil point (where the plant's soil point goes)."""
+def pot(style, colour, seed):
+    """Returns (pot image, lip image, soil point). The plant goes between the two images."""
+    rnd = random.Random(seed)
     rmp = ramp(colour)
-    w, h = 32, 24 if style != "hanging" else 40
-    sp = Sprite(w, h)
-    top = 0 if style != "hanging" else 16
-    cx = w // 2
-    if style == "terracotta":
-        rim = sp.polygon([(3, top), (28, top), (28, top + 4), (3, top + 4)])
-        body = sp.polygon([(5, top + 5), (26, top + 5), (23, top + 21), (8, top + 21)])
-    elif style == "ceramic":
-        rim = sp.polygon([(4, top), (27, top), (27, top + 2), (4, top + 2)])
-        body = sp.polygon([(4, top + 3), (27, top + 3), (27, top + 12), (24, top + 19), (19, top + 21),
-                           (12, top + 21), (7, top + 19), (4, top + 12)])
-    elif style == "basket":
-        rim = sp.polygon([(3, top), (28, top), (28, top + 3), (3, top + 3)])
-        body = sp.polygon([(4, top + 4), (27, top + 4), (25, top + 21), (6, top + 21)])
-    else:  # hanging: a round bowl with ropes up to the top of the image (the app extends them upwards)
-        rim = sp.polygon([(5, top), (26, top), (26, top + 2), (5, top + 2)])
-        body = sp.polygon([(5, top + 3), (26, top + 3), (25, top + 11), (21, top + 16), (10, top + 16), (6, top + 11)])
-        rope = ramp("#b89a6a")
-        for x0 in (6, 25):
-            sp.stroke([(x0, top), (cx, 0)], rope, 1, BASE)
-    soil = sp.polygon([(6, top + 1), (25, top + 1), (25, top + 2), (6, top + 2)])
-    for cells, is_rim in ((body, False), (rim, True)):
-        for (x, y) in cells:
-            u = (x - 4) / 24
-            tone = BASE
-            if u < 0.28:
-                tone = LIGHT
-            if u > 0.78:
-                tone = SHADOW
-            if is_rim and y == min(c[1] for c in rim):
-                tone = HIGH if u < 0.5 else LIGHT
-            if style == "basket" and not is_rim and ((x + (y // 3) * 2) % 4 < 2):  # weave
-                tone = max(OUTLINE + 1, tone - 1)
-            sp.px[(x, y)] = rmp[tone]
-            sp.mat[(x, y)] = rmp
-    if style in ("terracotta", "ceramic", "hanging"):  # soft round highlight on the front
-        hx, hy = 10, top + (10 if style != "hanging" else 7)
-        for c in ((hx, hy), (hx + 1, hy), (hx, hy + 1)):
-            if c in body:
-                sp.px[c] = rmp[HIGH]
-    for c in soil:
-        sp.px[c] = SOIL_RAMP[BASE if (c[0] % 3) else SHADOW]
-        sp.mat[c] = SOIL_RAMP
-    return sp.image(), [cx / w, (top + 1.5) / h]
+    hang = style == "hanging"
+    rope_h = 26 if hang else 0
+    h = 44 + rope_h
+    body_sp, lip_sp = Sprite(POT_W + 8, h), Sprite(POT_W + 8, h)
+    cx = (POT_W + 8) / 2
+    top = 3 + rope_h + RIM_RY            # centre line of the rim ellipse
+    rim_rx = POT_W / 2 - 1
+    lip_h = {"terracotta": 5, "ceramic": 2, "basket": 3, "hanging": 2}[style]
+    depth = {"terracotta": 30, "ceramic": 29, "basket": 29, "hanging": 20}[style]
+
+    def half_width(y):  # body silhouette by depth below the rim
+        t = (y - top) / depth
+        if style == "terracotta":
+            return rim_rx - 1.5 - 5.5 * t
+        if style == "ceramic":
+            return rim_rx - 1 - 2.5 * t ** 3 - (5 * (t - 0.8) / 0.2 if t > 0.8 else 0)
+        if style == "basket":
+            return rim_rx - 0.5 - 3.5 * t + 0.8 * math.sin(math.pi * t)
+        return (rim_rx - 1) * math.sqrt(max(0, 1 - t ** 2)) * 1.02
+
+    def cylinder(spr, x, y, w, extra=0.0):
+        u = (x - cx) / max(1, w)                     # -1 (left) .. 1 (right); light from the left
+        b = 0.58 - 0.38 * u - 0.18 * u * u + extra
+        return 1 + b * 8
+
+    # body (below the rim)
+    bottom = top + depth
+    for y in range(int(top), int(bottom) + 1):
+        w = half_width(y)
+        if w <= 0.5:
+            continue
+        ellipse_bottom = top + RIM_RY * math.sqrt(max(0, 1 - 0))
+        for x in range(int(cx - w), int(cx + w) + 1):
+            # rounded bottom edge: follow an ellipse at the base
+            yb = bottom - RIM_RY * 0.7 * (1 - math.sqrt(max(0, 1 - ((x - cx) / w) ** 2)))
+            if y > yb:
+                continue
+            tone = cylinder(body_sp, x, y, w, -0.08 - 0.12 * ((y - top) / depth))
+            if y < top + lip_h + 2:
+                tone -= 1.5                          # shadow under the rim
+            if style == "terracotta" and rnd.random() < 0.06:
+                tone += rnd.choice((-1, 1))         # clay speckle
+            if style == "basket":
+                row = int((y - top) / 3)
+                tone += (-1.6 if (x + row * 2) % 5 in (0, 1) else 0.4) + (-1.2 if (y - top) % 3 == 0 else 0)
+            if style in ("ceramic", "hanging") and abs((x - cx) / w + 0.45) < 0.08 and y < bottom - 4:
+                tone += 1.6                          # glaze shine
+            body_sp.put((x, y), rmp, tone)
+    # inside of the rim (back) and the soil
+    for y in range(int(top - RIM_RY) - 1, int(top + RIM_RY) + 2):
+        for x in range(int(cx - rim_rx) - 1, int(cx + rim_rx) + 2):
+            e = ((x - cx) / rim_rx) ** 2 + ((y - top) / RIM_RY) ** 2
+            if e <= 1:
+                inner = ((x - cx) / (rim_rx - 2.5)) ** 2 + ((y - top) / (RIM_RY - 1.2)) ** 2
+                if inner <= 1:
+                    tone = 3.2 + 1.5 * (1 - (y - top + RIM_RY) / (2 * RIM_RY)) * 0 + rnd.uniform(-0.8, 0.8)
+                    if y < top - RIM_RY + 2.2:
+                        body_sp.put((x, y), rmp, 2.5)      # the inner wall at the back
+                    else:
+                        body_sp.put((x, y), SOIL_RAMP, tone + (1 if (x + y) % 4 == 0 else 0))
+                elif y <= top:
+                    body_sp.put((x, y), rmp, cylinder(body_sp, x, y, rim_rx, 0.15))   # back rim
+    # front of the rim: the lip, drawn over the plant
+    for y in range(int(top - 1), int(top + RIM_RY + lip_h) + 1):
+        for x in range(int(cx - rim_rx) + 1, int(cx + rim_rx)):  # stays inside the pot's outline
+            e_top = ((x - cx) / rim_rx) ** 2 + ((y - top) / RIM_RY) ** 2
+            e_low = ((x - cx) / rim_rx) ** 2 + ((y - top - lip_h) / RIM_RY) ** 2
+            inner = ((x - cx) / (rim_rx - 2.5)) ** 2 + ((y - top) / (RIM_RY - 1.2)) ** 2
+            if (e_low <= 1 and y >= top) and inner > 1 or (e_top <= 1 and y > top and inner > 1):
+                ext = 0.2 if e_top <= 1 and y <= top + RIM_RY - 0.5 and inner > 1 and y < top + 2 else 0.05
+                tone = cylinder(lip_sp, x, y, rim_rx, ext)
+                if style == "basket" and (x + y) % 3 == 0:
+                    tone -= 1.4                      # braided rim
+                lip_sp.put((x, y), rmp, tone)
+    if hang:  # ropes up from the rim, with a knot
+        rope = ramp("#b39a70")
+        for x0 in (cx - rim_rx + 2, cx + rim_rx - 2, cx):
+            if x0 == cx:
+                continue
+            body_sp.stroke([(x0, top - 1), (cx, 3)], rope, 1, 5)
+        for c in body_sp.raster([(cx + math.cos(a) * 1.5, 4 + math.sin(a) * 1.5) for a in
+                                 (k / 10 * math.tau for k in range(10))]):
+            body_sp.put(c, rope, 4)
+    return body_sp.image(f"pot {style} {colour}"), lip_sp.image(f"lip {style} {colour}", outline=False), (round(cx), round(top))
 
 
 def main():
     plants_dir, pots_dir = OUT / "plants", OUT / "pots"
-    plants_dir.mkdir(exist_ok=True)
-    pots_dir.mkdir(exist_ok=True)
+    for d in (plants_dir, pots_dir):
+        d.mkdir(exist_ok=True)
+        for f in d.glob("*.png"):
+            f.unlink()
     meta = {"plants": {}, "pots": {}}
     for sid, (name, latin, build, variegated, tip) in SPECIES.items():
         entry = {"name": name, "latin": latin, "tip": tip, "variegated": variegated, "images": {}}
         for var in ([False, True] if variegated else [False]):
             sp = Sprite()
-            build(sp, random.Random(sid), var)
-            img = sp.image()
+            build(sp, random.Random(sid + ("v" if var else "")), var)
+            img = sp.image(sid)
             box = img.getbbox()
-            box = (box[0], box[1], box[2], max(box[3], SOIL[1] + 1))
-            key = "variegated" if var else "plain"
-            img.crop(box).save(plants_dir / f"{sid}{'-variegated' if var else ''}.png")
-            entry["images"][key] = {"file": f"plants/{sid}{'-variegated' if var else ''}.png",
-                                    "soil": [SOIL[0] - box[0], SOIL[1] - box[1]]}
+            stem = f"{sid}{'-variegated' if var else ''}"
+            split = SOIL[1] + 2   # rows below this hang in front of the pot
+            upper = img.crop((box[0], box[1], box[2], split))
+            upper.save(plants_dir / f"{stem}.png")
+            info = {"file": f"plants/{stem}.png", "soil": [SOIL[0] - box[0], SOIL[1] - box[1]]}
+            if box[3] > split:
+                img.crop((box[0], split, box[2], box[3])).save(plants_dir / f"{stem}-hang.png")
+                info["hang"] = f"plants/{stem}-hang.png"
+            entry["images"]["variegated" if var else "plain"] = info
         meta["plants"][sid] = entry
     for style, colours in POT_COLOURS.items():
         meta["pots"][style] = {}
         for cname, chex in colours.items():
-            img, soil = pot(style, chex)
-            img.save(pots_dir / f"{style}-{cname}.png")
-            meta["pots"][style][cname] = {"file": f"pots/{style}-{cname}.png",
-                                          "soil": [round(soil[0] * img.width), round(soil[1] * img.height)]}
+            body, lip, soil = pot(style, chex, style + cname)
+            body.save(pots_dir / f"{style}-{cname}.png")
+            lip.save(pots_dir / f"{style}-{cname}-lip.png")
+            meta["pots"][style][cname] = {"file": f"pots/{style}-{cname}.png", "lip": f"pots/{style}-{cname}-lip.png",
+                                          "soil": list(soil), "rope_top": [soil[0], 3] if style == "hanging" else None}
     (OUT / "pixel-art.json").write_text(json.dumps(meta, indent=2) + "\n")
     print("drew", len(meta["plants"]), "plants and", sum(len(v) for v in meta["pots"].values()), "pots")
 
