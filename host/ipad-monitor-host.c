@@ -15,6 +15,7 @@
 #include <errno.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <gio/gio.h>
 #include <glib-unix.h>
 #include <gst/app/gstappsink.h>
 #include <gst/gst.h>
@@ -58,6 +59,8 @@ static struct {
     int place_tries;
     gboolean placed;
     gboolean clock_only;    /* the iPad asked for no screen (its clock-only mode) */
+    gboolean locked;        /* the PC is locked: no picture is sent, so the iPad shows its clock */
+    guint unlock_timer;     /* after unlocking: removes a kept screen if the iPad didn't come back */
     gboolean fps60;         /* the iPad's "constant 60 fps" setting */
     gint usb_devices;       /* iOS devices on USB, counted from usbmuxd events (any thread) */
     guint connect_timer;    /* retries the app while a device is attached */
@@ -128,7 +131,8 @@ static void screen_retry_later(void);
 static gboolean place_now(gpointer data);
 static gboolean on_usb_change(gpointer data);
 
-static void disconnect_ipad(const char *why)
+/* keep_screen: leave the virtual screen up, so windows stay where they are (the PC was locked). */
+static void drop_ipad(const char *why, gboolean keep_screen)
 {
     g_mutex_lock(&st.lock);
     if (st.fd >= 0) {
@@ -147,9 +151,18 @@ static void disconnect_ipad(const char *why)
     st.clock_only = FALSE;
     tray_update(FALSE, st.fps60);
     touchscreen_close();
+    for (int s = 0; s < 10; s++)
+        if (st.fake_input && st.fake_touch_down[s])
+            org_kde_kwin_fake_input_touch_up(st.fake_input, s);
     memset(st.fake_touch_down, 0, sizeof st.fake_touch_down);
-    screen_destroy();
+    if (!keep_screen)
+        screen_destroy();
     g_idle_add(on_usb_change, NULL); /* reconnect if the iPad is still plugged in (app restarted) */
+}
+
+static void disconnect_ipad(const char *why)
+{
+    drop_ipad(why, FALSE);
 }
 
 static gboolean on_ipad_readable(gint fd, GIOCondition cond, gpointer data)
@@ -236,8 +249,8 @@ static gboolean on_ipad_readable(gint fd, GIOCondition cond, gpointer data)
 static gboolean try_connect_ipad(gpointer data)
 {
     (void)data;
-    if (st.fd >= 0 || g_atomic_int_get(&st.usb_devices) <= 0) {
-        st.connect_timer = 0; /* connected, or nothing plugged in: wait for the next usbmuxd event */
+    if (st.fd >= 0 || st.locked || g_atomic_int_get(&st.usb_devices) <= 0) {
+        st.connect_timer = 0; /* connected, locked, or nothing plugged in: wait for the next usbmuxd event */
         return G_SOURCE_REMOVE;
     }
     usbmuxd_device_info_t *list = NULL;
@@ -275,7 +288,9 @@ static gboolean try_connect_ipad(gpointer data)
 static gboolean on_usb_change(gpointer data)
 {
     (void)data;
-    if (st.fd < 0 && g_atomic_int_get(&st.usb_devices) > 0 && !st.connect_timer) {
+    if (st.fd < 0 && st.stream && g_atomic_int_get(&st.usb_devices) <= 0)
+        screen_destroy(); /* unplugged while locked */
+    if (st.fd < 0 && !st.locked && g_atomic_int_get(&st.usb_devices) > 0 && !st.connect_timer) {
         st.connect_timer = g_timeout_add_seconds(1, try_connect_ipad, NULL);
         try_connect_ipad(NULL);
     }
@@ -293,6 +308,68 @@ static void on_usbmuxd_event(const usbmuxd_event_t *ev, void *data)
     else if (ev->event == UE_DEVICE_REMOVE && g_atomic_int_get(&st.usb_devices) > 0)
         g_atomic_int_add(&st.usb_devices, -1);
     g_idle_add(on_usb_change, NULL);
+}
+
+/* ---------- lock screen ---------- */
+
+static gboolean unlock_timeout(gpointer data)
+{
+    (void)data;
+    st.unlock_timer = 0;
+    if (st.fd < 0 && st.stream)
+        screen_destroy(); /* the iPad didn't come back: don't leave an invisible screen on the desktop */
+    return G_SOURCE_REMOVE;
+}
+
+static void set_locked(gboolean locked)
+{
+    if (locked == st.locked)
+        return;
+    st.locked = locked;
+    LOG("PC %s", locked ? "locked: the iPad shows its clock" : "unlocked");
+    if (st.unlock_timer) {
+        g_source_remove(st.unlock_timer);
+        st.unlock_timer = 0;
+    }
+    if (locked) {
+        if (st.fd >= 0)
+            drop_ipad("PC locked", TRUE); /* with no connection the iPad app shows the clock */
+    } else {
+        on_usb_change(NULL);
+        st.unlock_timer = g_timeout_add_seconds(10, unlock_timeout, NULL);
+    }
+}
+
+static void on_lock_signal(GDBusConnection *bus, const char *sender, const char *path, const char *iface,
+                           const char *signal, GVariant *params, gpointer data)
+{
+    (void)bus; (void)sender; (void)path; (void)iface; (void)signal; (void)data;
+    if (g_variant_is_of_type(params, G_VARIANT_TYPE("(b)"))) {
+        gboolean active;
+        g_variant_get(params, "(b)", &active);
+        set_locked(active);
+    }
+}
+
+static void lock_watch(void)
+{
+    GDBusConnection *bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
+    if (!bus) {
+        LOG("no session bus: the clock won't come on when the PC is locked");
+        return;
+    }
+    g_dbus_connection_signal_subscribe(bus, "org.freedesktop.ScreenSaver", "org.freedesktop.ScreenSaver",
+                                       "ActiveChanged", "/org/freedesktop/ScreenSaver", NULL,
+                                       G_DBUS_SIGNAL_FLAGS_NONE, on_lock_signal, NULL, NULL);
+    GVariant *r = g_dbus_connection_call_sync(bus, "org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver",
+                                              "org.freedesktop.ScreenSaver", "GetActive", NULL, G_VARIANT_TYPE("(b)"),
+                                              G_DBUS_CALL_FLAGS_NO_AUTO_START, 2000, NULL, NULL);
+    if (r) {
+        gboolean active;
+        g_variant_get(r, "(b)", &active);
+        st.locked = active;
+        g_variant_unref(r);
+    }
 }
 
 /* ---------- touch input (KDE fake input) ---------- */
@@ -670,6 +747,11 @@ static void screen_set_size(int w, int h)
     st.want_w = w;
     st.want_h = h;
     if (st.stream && st.width == w && st.height == h) {
+        if (st.node) { /* kept while the PC was locked: the touchscreen is new, so map it again */
+            gchar *out = g_strconcat("Virtual-", screen_name(), NULL);
+            touchscreen_map(out);
+            g_free(out);
+        }
         request_keyframe();
         return;
     }
@@ -758,6 +840,7 @@ int main(int argc, char **argv)
     tray_start(tray_toggled);
     if (!st.fake_input)
         LOG("KWin did not offer fake input: touch on the iPad won't work (check the .desktop file)");
+    lock_watch();
     LOG("waiting for the iPad");
 
     st.loop = g_main_loop_new(NULL, FALSE);
