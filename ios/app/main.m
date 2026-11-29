@@ -3,6 +3,7 @@
 #import <AVFoundation/AVFoundation.h>
 #import <CoreMedia/CoreMedia.h>
 #import <UIKit/UIKit.h>
+#import <UIKit/UIGestureRecognizerSubclass.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -404,6 +405,30 @@ static CGPoint centroid(NSSet<UITouch *> *touches, UIView *v) {
 }
 @end
 
+#pragma mark - Activity
+
+// Notes every touch without getting in the way of other gestures or views.
+@interface ActivityRecognizer : UIGestureRecognizer
+@property(nonatomic, copy) void (^touched)(void);
+@end
+
+@implementation ActivityRecognizer
+- (instancetype)initWithTarget:(id)target action:(SEL)action {
+    if ((self = [super initWithTarget:target action:action])) {
+        self.cancelsTouchesInView = NO;
+        self.delaysTouchesBegan = NO;
+        self.delaysTouchesEnded = NO;
+    }
+    return self;
+}
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    if (self.touched) self.touched();
+    self.state = UIGestureRecognizerStateFailed;
+}
+- (BOOL)canPreventGestureRecognizer:(UIGestureRecognizer *)other { return NO; }
+- (BOOL)canBePreventedByGestureRecognizer:(UIGestureRecognizer *)other { return NO; }
+@end
+
 #pragma mark - Keeper state
 
 // The keeper (ios/keeper) reads this file: "background" = bring the app back now,
@@ -454,6 +479,7 @@ static RotationMode rotationMode(void) {
     SceneView *_previewScene; // the live preview inside the menu
     UIView *_blackout;        // covers everything on battery when "Dim on battery" is Black
     CGFloat _normalBrightness; // the iPad's own brightness when the app started (used for the PC picture)
+    CFTimeInterval _lastActivity; // last touch (or power change): on battery the screen turns off after a while
     NSTimer *_brightnessTimer;
 }
 
@@ -471,6 +497,7 @@ static NSString *const kBatteryDimKey = @"batteryDim";   // 0 off, 1 dim (defaul
 static NSString *const kNightKey = @"night";             // night dimming on/off (default off)
 static NSString *const kNightStartKey = @"nightStart";   // hour, default 22
 static NSString *const kNightEndKey = @"nightEnd";       // hour, default 7
+static NSString *const kBatteryOffKey = @"batteryOff";   // on battery, screen off after 5/10/15 (default)/30 min/never
 
 static NSInteger setting(NSString *key, NSInteger fallback) {
     id v = [NSUserDefaults.standardUserDefaults objectForKey:key];
@@ -532,8 +559,14 @@ static NSInteger hoursSetting(void) {
     _normalBrightness = savedNormal ? [savedNormal doubleValue] : UIScreen.mainScreen.brightness;
     if (!savedNormal) [NSUserDefaults.standardUserDefaults setDouble:_normalBrightness forKey:@"normalBrightness"];
     UIDevice.currentDevice.batteryMonitoringEnabled = YES;
-    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(applyBrightness)
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(powerChanged)
                                                name:UIDeviceBatteryStateDidChangeNotification object:nil];
+    _lastActivity = CACurrentMediaTime();
+    // Any touch counts as activity (and wakes a screen that turned off on battery).
+    ActivityRecognizer *activity = [[ActivityRecognizer alloc] initWithTarget:nil action:nil];
+    __weak RootController *weakMe = self;
+    activity.touched = ^{ [weakMe touched]; };
+    [self.view addGestureRecognizer:activity];
     // re-check now and then, for night dimming starting and ending
     _brightnessTimer = [NSTimer scheduledTimerWithTimeInterval:30 target:self selector:@selector(applyBrightness)
                                                       userInfo:nil repeats:YES];
@@ -609,6 +642,10 @@ static NSInteger hoursSetting(void) {
     BOOL picture = _streaming && !clockOnly();
     UIDeviceBatteryState battery = UIDevice.currentDevice.batteryState;
     BOOL onBattery = battery == UIDeviceBatteryStateUnplugged;
+    // On battery (not charging from a PC or a charger), turn the screen off after a while without a touch.
+    NSArray *offMinutes = @[@5, @10, @15, @30, @0];
+    double offAfter = [offMinutes[MIN(MAX(setting(kBatteryOffKey, 2), 0), 4)] doubleValue] * 60;
+    BOOL timedOut = onBattery && !picture && !_menu && offAfter > 0 && CACurrentMediaTime() - _lastActivity > offAfter;
     CGFloat level = _normalBrightness;
     BOOL black = NO;
     if (kLite && !picture && !_menu) {
@@ -618,7 +655,7 @@ static NSInteger hoursSetting(void) {
         if (isNight()) level = MIN(level, 0.08);
         NSInteger dim = setting(kBatteryDimKey, 1);
         if (onBattery && dim == 1) level = MIN(level, 0.05);
-        if (onBattery && dim == 2) {
+        if ((onBattery && dim == 2) || timedOut) {
             level = 0;
             black = YES;
         }
@@ -798,12 +835,18 @@ static NSInteger hoursSetting(void) {
         [d setInteger:i forKey:kBatteryDimKey];
         [me applyBrightness];
     }] atIndex:2];
+    [screenItems insertObject:[MenuItem picker:@"Off on battery after" values:@[@"5 min", @"10 min", @"15 min",
+                                                                             @"30 min", @"Never"]
+                                         index:setting(kBatteryOffKey, 2) changed:^(NSInteger i) {
+        [d setInteger:i forKey:kBatteryOffKey];
+        [me applyBrightness];
+    }] atIndex:3];
     [screenItems insertObject:[MenuItem picker:@"Night dimming" values:@[@"Off", @"On"] index:setting(kNightKey, 0)
                                        changed:^(NSInteger i) {
         [d setBool:i == 1 forKey:kNightKey];
         [me applyBrightness];
         [me reloadMenu];
-    }] atIndex:3];
+    }] atIndex:4];
     if (setting(kNightKey, 0)) {
         NSMutableArray *hours = [NSMutableArray array];
         for (NSInteger h = 0; h < 24; h++) [hours addObject:hourName(h, hoursSetting() == 24)];
@@ -811,16 +854,17 @@ static NSInteger hoursSetting(void) {
                                            changed:^(NSInteger i) {
             [d setInteger:i forKey:kNightStartKey];
             [me applyBrightness];
-        }] atIndex:4];
+        }] atIndex:5];
         [screenItems insertObject:[MenuItem picker:@"Night ends" values:hours index:setting(kNightEndKey, 7)
                                            changed:^(NSInteger i) {
             [d setInteger:i forKey:kNightEndKey];
             [me applyBrightness];
-        }] atIndex:5];
+        }] atIndex:6];
     }
     [screenItems addObject:[MenuItem note:@"Brightness is for the clock screen; the PC picture keeps the iPad's own "
                                            "brightness. On battery means the iPad isn't charging, for example when "
-                                           "the PC's USB port turns off with the PC."]];
+                                           "the PC's USB port turns off with the PC; on a charger it stays on. A tap "
+                                           "wakes a screen that turned off."]];
     screen = [MenuTab tab:@"screen" title:@"Screen" items:screenItems];
     MenuTab *pc = [MenuTab tab:@"plug" title:@"PC" items:@[
         [MenuItem picker:@"Clock only" values:@[@"Off", @"On"] index:clockOnly() changed:^(NSInteger i) {
@@ -896,6 +940,17 @@ static NSInteger hoursSetting(void) {
     [self sendHelloWithSize:self.view.bounds.size]; // tells the PC to remove or bring back its screen
     if (clockOnly()) [_feeder reset];
     [self updateScreen];
+}
+
+- (void)touched {
+    BOOL wasOff = _blackout != nil;
+    _lastActivity = CACurrentMediaTime();
+    if (wasOff) [self applyBrightness];
+}
+
+- (void)powerChanged {
+    _lastActivity = CACurrentMediaTime();   // the timeout starts when the power goes away
+    [self applyBrightness];
 }
 
 - (void)restoreNormalBrightness {

@@ -37,7 +37,7 @@ cp themes/pixel/pixel-art.json "$APP/PixelArt/"
 cp themes/pixel/plants/*.png "$APP/PixelArt/plants/"
 cp themes/pixel/pots/*.png "$APP/PixelArt/pots/"
 # Built-in clock themes: each theme's json and images (docs/themes.md).
-for t in themes/*/; do
+for t in themes/pixel-*/; do   # only the pixel art clocks (sketch and minimal are shelved)
   [ -f "$t/theme.json" ] || continue
   mkdir -p "$APP/Themes/$(basename "$t")"
   find "$t" -maxdepth 1 \( -name theme.json -o -name '*.png' \) ! -name preview.png -exec cp {} "$APP/Themes/$(basename "$t")/" \;

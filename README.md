@@ -17,6 +17,12 @@ To update later: `cd ~/1st-Gen-iPad-Mini-Monitor && git pull && scripts/install-
 
 The iPad side needs a jailbroken first-generation iPad mini on iOS 9.3.5 with OpenSSH; see `scripts/install-ipad.sh`.
 
+Optional: make the iPad's SSH answer only over the USB cable, not Wi-Fi (password login over USB keeps working;
+undone automatically if something goes wrong): `scripts/ipad-usb.sh scripts/ipad-ssh-usb-only.sh`.
+
+On battery (not charging from a PC or charger) the clock screen dims, and turns off after 15 minutes without a touch
+(Screen tab; a tap wakes it). On a charger it stays on at normal brightness.
+
 ## Monitor Lite
 Just the monitor: no plants, clocks or themes. When the PC isn't sending a picture the screen goes black with the
 backlight turned down. Touch, rotation, the 60 fps switch and the settings menu (hold three fingers) still work.
