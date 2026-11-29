@@ -25,8 +25,10 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 OUT = Path(__file__).resolve().parent
-CW, CH = 112, 128   # canvas per plant
-SOIL = (56, 84)     # where the plant meets the soil
+CW, CH = 168, 156   # canvas per plant (wide: vines can lie along the surface)
+GROUND = 31         # rows from the soil line down to the surface a standing pot rests on
+RIM_X = 20          # half-width of a pot's rim at the soil line
+SOIL = (84, 84)     # where the plant meets the soil
 TONES = 10
 
 
@@ -234,7 +236,10 @@ def at(lf, t):
 
 def marbled(cells, rnd, amount, scale=3.0):
     """Cells chosen in soft blobs (like marbling), not scattered dots."""
-    seeds = [(rnd.uniform(0, CW), rnd.uniform(0, CH)) for _ in range(int(len(cells) * amount / 6) + 1)]
+    if not cells:
+        return set()
+    pool = sorted(cells)
+    seeds = [rnd.choice(pool) for _ in range(max(1, int(len(cells) * amount / (scale * scale * 3))))]
     return {c for c in cells if any((c[0] - sx) ** 2 + ((c[1] - sy) * 1.4) ** 2 < scale ** 2 * rnd.uniform(0.6, 1.4)
                                     for sx, sy in seeds)}
 
@@ -263,6 +268,7 @@ def monstera(sp, rnd, var):
     leaves = [(-1.0, 26, 27, 0.9), (0.95, 22, 25, 0.8), (-0.42, 48, 31, 1.0), (0.4, 42, 29, 0.95),
               (0.05, 58, 18, 0.35), (-0.12, 30, 12, 0.08)]
     leaves.sort(key=lambda l: -abs(l[0]))  # outer (back) leaves first
+    albo_side = 1
     for lean, h, size, age in leaves:
         lean += rnd.uniform(-0.1, 0.1)
         h *= rnd.uniform(0.92, 1.08)
@@ -276,13 +282,15 @@ def monstera(sp, rnd, var):
                   skew=rnd.uniform(-0.1, 0.1), n=28)
         rmp = leaf_ramp(rnd, "#357f38", young=age < 0.3)
         cells = sp.leaf(lf, rmp, back=abs(lean) > 0.8, gloss=0.06)
-        if var and age > 0.3:  # 'Albo': creamy sectors on some leaves, marbling on others
-            (x0, y0), (nx, ny), _ = at(lf, 0.5)
-            side = rnd.choice((-1, 1))
-            if rnd.random() < 0.5:
-                sp.recolour({c for c in cells if ((c[0] - x0) * nx + (c[1] - y0) * ny) * side > 0}, CREAM, 1)
-            else:
-                sp.recolour(marbled(cells, rnd, 0.5, 3.0), CREAM, 1)
+        if var and age > 0.3:  # 'Albo': a white half-moon on every grown leaf, sides alternating
+            albo_side = -albo_side
+            mid = lf["mid"]
+            def side_of(c):
+                best = min(range(len(mid)), key=lambda i: (c[0] - mid[i][0]) ** 2 + (c[1] - mid[i][1]) ** 2)
+                j = min(best, len(mid) - 2)
+                tx, ty = mid[j + 1][0] - mid[j][0], mid[j + 1][1] - mid[j][1]
+                return (c[0] - mid[best][0]) * ty - (c[1] - mid[best][1]) * tx
+            sp.recolour({c for c in cells if side_of(c) * albo_side > 0.3}, CREAM, 1)
         # fenestrations grow with age: deep open slits from the edge almost to the midrib, then holes
         slits = round(age * 3.4)
         for k in range(slits):
@@ -303,33 +311,62 @@ def monstera(sp, rnd, var):
                         sp.cut({(round(hx), round(hy)), (round(hx), round(hy) - 1)})
 
 
-def trailing(sp, rnd, var, base, kind, size, philo=False):
+def vine_path(rnd, side, hanging, length):
+    """A vine from the crown over the rim. Hanging: straight down below the pot. Standing: down the pot's side,
+    then along the surface the pot stands on."""
     sx, sy = SOIL
-    # vines of different lengths spilling over the rim; one long, the rest shorter
-    vines = [(-1, rnd.uniform(34, 40)), (1, rnd.uniform(18, 24)), (-0.7, rnd.uniform(12, 18)),
-             (0.8, rnd.uniform(26, 32)), (-0.2, rnd.uniform(8, 12))]
+    rim = (sx + side * RIM_X, sy)
+    start = (sx + side * rnd.uniform(4, 8), sy - 2)
+    over = curve(start, (sx + side * (RIM_X - 2), sy - 6), rim, 8)
+    if hanging:
+        down = curve(rim, (rim[0] + side * 4, sy + length * 0.4), (rim[0] + side * rnd.uniform(0, 6), sy + length), 16)
+        return over + down[1:]
+    ground = sy + GROUND
+    down = curve(rim, (rim[0] + side * 3, sy + GROUND * 0.6), (rim[0] + side * 7, ground), 10)
+    along = curve((rim[0] + side * 7, ground), (rim[0] + side * (7 + length * 0.5), ground + 1),
+                  (rim[0] + side * (7 + length), ground - rnd.uniform(0, 2)), 14)
+    return over + down[1:] + along[1:]
+
+
+def trailing(sp, rnd, var, base, kind, size, philo=False, hanging=False):
+    sx, sy = SOIL
     var_ramp = YELLOW if not philo else ramp("#bcd65a")
+
+    def variegate(lf, cells):
+        if not var:
+            return
+        if philo:  # 'Brasil': a lime streak down the middle
+            mid = lf["mid"]
+            sp.recolour({c for c in cells if min((c[0] - mx) ** 2 + (c[1] - my) ** 2 for mx, my in mid) < 1.6},
+                        var_ramp, 1)
+        else:      # 'Marble Queen': heavy creamy marbling, about half of each leaf
+            sp.recolour(marbled(cells, rnd, 1.3, 2.2), CREAM, 1)
+
+    if hanging:
+        vines = [(-1, rnd.uniform(46, 56)), (1, rnd.uniform(34, 44)), (-1, rnd.uniform(22, 30)),
+                 (1, rnd.uniform(52, 62)), (1, rnd.uniform(16, 22))]
+    else:
+        vines = [(-1, rnd.uniform(26, 36)), (1, rnd.uniform(14, 22)), (1, rnd.uniform(30, 40))]
     for side, length in vines:
-        start = (sx + side * rnd.uniform(4, 9), sy - 1)
-        end = (start[0] + side * rnd.uniform(8, 14), sy + length)
-        pts = curve(start, (start[0] + side * rnd.uniform(9, 14), sy - rnd.uniform(1, 4)), end, 20)
+        pts = vine_path(rnd, side, hanging, length)
         sp.stroke(pts, STEM, 1, 4)
-        t = 0.15
-        k = 0
+        t, k = 0.12, 0
         while t < 0.98:
             p = pts[int(t * (len(pts) - 1))]
-            ang = side * (2.2 if k % 2 else 1.3) + rnd.uniform(-0.3, 0.3)
-            sz = size * rnd.uniform(0.7, 1.0) * (1 - 0.3 * t)
-            lf = leaf(p[0], p[1], sz, sz * (0.95 if not philo else 0.62), ang, kind, droop=0.5,
-                      skew=rnd.uniform(-0.15, 0.15))
-            cells = sp.leaf(lf, leaf_ramp(rnd, base, young=t > 0.85), back=k % 3 == 1)
-            if var:
-                if philo:  # 'Brasil': a lime streak down the middle
-                    (x0, y0), (nx, ny), _ = at(lf, 0.5)
-                    sp.recolour({c for c in cells if abs((c[0] - x0) * nx + (c[1] - y0) * ny) < 1.2}, var_ramp)
-                else:      # 'Marble Queen': creamy marbling
-                    sp.recolour(marbled(cells, rnd, 0.45, 1.8), CREAM if rnd.random() < 0.6 else var_ramp)
-            t += rnd.uniform(0.16, 0.24)
+            on_ground = not hanging and p[1] >= sy + GROUND - 2
+            if on_ground:   # leaves lying on the surface: flat, pointing along the vine
+                ang = side * rnd.uniform(1.3, 1.8) + (0.35 if k % 2 else -0.35) * side
+                sz = size * rnd.uniform(0.75, 0.95)
+                lf = leaf(p[0], p[1] + 1, sz, sz * (0.85 if not philo else 0.55), ang, kind, droop=-0.15 * side * 0,
+                          skew=rnd.uniform(-0.15, 0.15))
+            else:
+                ang = side * (2.3 if k % 2 else 1.5) + rnd.uniform(-0.3, 0.3)
+                sz = size * rnd.uniform(0.75, 1.0) * (1 - 0.2 * t)
+                lf = leaf(p[0], p[1], sz, sz * (0.95 if not philo else 0.62), ang, kind, droop=0.5,
+                          skew=rnd.uniform(-0.15, 0.15))
+            cells = sp.leaf(lf, leaf_ramp(rnd, base, young=t > 0.88), back=k % 3 == 1)
+            variegate(lf, cells)
+            t += rnd.uniform(0.09, 0.14)
             k += 1
     crown = [(-0.85, 12), (0.8, 13), (-0.4, 22), (0.45, 20), (0.05, 28), (-0.15, 15), (0.25, 16)]
     rnd.shuffle(crown)
@@ -343,20 +380,15 @@ def trailing(sp, rnd, var, base, kind, size, philo=False):
         lf = leaf(base_pt[0], base_pt[1] + 2, sz, sz * (0.95 if not philo else 0.6), ang * 1.4, kind, droop=0.7,
                   skew=rnd.uniform(-0.15, 0.15))
         cells = sp.leaf(lf, leaf_ramp(rnd, base, young=h > 25), gloss=0.05)
-        if var:
-            if philo:
-                (x0, y0), (nx, ny), _ = at(lf, 0.5)
-                sp.recolour({c for c in cells if abs((c[0] - x0) * nx + (c[1] - y0) * ny) < 1.4}, var_ramp)
-            else:
-                sp.recolour(marbled(cells, rnd, 0.45, 2.2), CREAM if rnd.random() < 0.6 else var_ramp)
+        variegate(lf, cells)
 
 
-def pothos(sp, rnd, var):
-    trailing(sp, rnd, var, "#4f9a42", "heart", 9)
+def pothos(sp, rnd, var, hanging=False):
+    trailing(sp, rnd, var, "#4f9a42", "heart", 11, hanging=hanging)
 
 
-def philodendron(sp, rnd, var):
-    trailing(sp, rnd, var, "#2f7438", "heart", 9, philo=True)
+def philodendron(sp, rnd, var, hanging=False):
+    trailing(sp, rnd, var, "#2f7438", "heart", 9, philo=True, hanging=hanging)
 
 
 def snake_plant(sp, rnd, var):
@@ -422,8 +454,18 @@ def peace_lily(sp, rnd, var):
         lf = leaf(stem_top[0], stem_top[1], h * rnd.uniform(0.75, 0.9), rnd.uniform(10, 13), ang * 1.2, "lance",
                   droop=rnd.uniform(0.7, 1.25), skew=rnd.uniform(-0.15, 0.15))
         cells = sp.leaf(lf, leaf_ramp(rnd, "#2f6e3c"), gloss=0.08)
-        if var:  # 'Domino': white flecks and streaks
-            sp.recolour(marbled(cells, rnd, 0.3, 1.2), WHITE, 0)
+        if var:  # 'Domino': bold white streaks running along the leaf, plus splashes
+            mid = lf["mid"]
+            for k in range(rnd.randint(2, 4)):
+                off = rnd.uniform(-0.7, 0.7)
+                t0, t1 = rnd.uniform(0.05, 0.4), rnd.uniform(0.55, 0.95)
+                line = []
+                for i in range(int(t0 * (len(mid) - 1)), int(t1 * (len(mid) - 1))):
+                    (mx, my), (nx, ny), w = at(lf, i / (len(mid) - 1))
+                    line.append((mx + nx * w * off, my + ny * w * off))
+                if len(line) > 1:
+                    sp.recolour(sp.raster_line(line) & cells, WHITE, 1)
+            sp.recolour(marbled(cells, rnd, 0.5, 1.6), WHITE, 1)
     for lean, h in ((-0.12, 58), (0.28, 50), (-0.4, 44)):
         if rnd.random() < 0.25:
             continue
@@ -457,8 +499,12 @@ def fiddle_leaf(sp, rnd, var):
             for s in (-1, 1):
                 sp.recolour(sp.raster_line([(mx, my), (mx + s * nx * w * 0.8, my + s * ny * w * 0.8 - 1.5)]) & cells,
                             rmp, 1.5)
-        if var:
-            sp.recolour(marbled(cells, rnd, 0.35, 2.4), CREAM, 0)
+        if var:  # big cream patches spreading in from the margins
+            edge = {c for c in cells if sum(n in cells for n in ((c[0] + 2, c[1]), (c[0] - 2, c[1]), (c[0], c[1] + 2),
+                                                                 (c[0], c[1] - 2))) < 4}
+            seeds = [c for c in edge if rnd.random() < 0.08]
+            patch = {c for c in cells if any((c[0] - a) ** 2 + (c[1] - b) ** 2 < rnd.uniform(6, 16) for a, b in seeds)}
+            sp.recolour(patch, CREAM, 1)
         side = -side
         t += rnd.uniform(0.13, 0.2) * (1.2 - t * 0.5)
     lf = leaf(pts[-1][0], pts[-1][1] + 2, 15, 11, rnd.uniform(-0.15, 0.15), "fiddle", droop=0.1)
@@ -511,28 +557,40 @@ def echeveria(sp, rnd, var):
 
 
 def barrel_cactus(sp, rnd, var):
+    """A plump ball seen slightly from above: ribs curve over it and meet at a woolly crown."""
     sx, sy = SOIL
-    rmp = ramp("#4d8c46")
-    cx, cy, rx, ry = sx - 1, sy - 15, 17, 16
-    body = sp.raster([(cx + math.cos(a) * rx * (1 + 0.03 * math.sin(3 * a)),
-                       cy + math.sin(a) * ry * (1 - 0.06 * (math.sin(a) > 0))) for a in
-                      (k / 60 * math.tau for k in range(60))])
-    for (x, y) in body:
-        u = max(-1, min(1, (x - cx) / rx))
-        w = max(-1, min(1, (y - cy) / ry))
-        theta = math.asin(u)
-        ribpos = (theta / (math.pi / 2)) * 6.5 + 0.3
-        groove = abs(ribpos - round(ribpos))
-        b = 0.62 - 0.3 * u - 0.18 * w - (0.22 if groove < 0.16 else 0) + (0.1 if groove > 0.4 else 0)
-        sp.put((x, y), rmp, 1 + b * 8)
-    for (x, y) in body:  # golden spines along the ridges
-        u = max(-1, min(1, (x - cx) / rx))
-        ribpos = (math.asin(u) / (math.pi / 2)) * 6.5 + 0.3
-        if abs(ribpos - round(ribpos)) > 0.42 and (y + round(ribpos) * 2) % 3 == 0 and rnd.random() < 0.8:
-            sp.put((x, y), ramp("#e6c25e"), rnd.uniform(5, 8))
-    for (x, y) in sp.raster([(cx + math.cos(a) * 6, cy - ry + 1 + math.sin(a) * 2.2) for a in
-                             (k / 24 * math.tau for k in range(24))]):
-        sp.put((x, y), ramp("#e8d39a"), rnd.uniform(5, 8))  # woolly crown
+    rmp = ramp("#4f8e47")
+    spine = ramp("#e8c45e")
+    rx, ry = 21, 19
+    cx, cy = sx, sy - ry + 3          # sits low, its belly hidden by the rim
+    tilt = 0.42                        # radians we look down on it
+    ribs = 16
+    lx, ly, lz = -0.55, -0.6, 0.58     # light from the top left, in front
+    for y in range(int(cy - ry) - 1, int(cy + ry) + 2):
+        for x in range(int(cx - rx) - 1, int(cx + rx) + 2):
+            u, v = (x - cx) / rx, (y - cy) / ry
+            if u * u + v * v > 1:
+                continue
+            w = math.sqrt(max(0.0, 1 - u * u - v * v))
+            # back to the ball's own frame (undo looking down) to find where on the ribs this is
+            by = v * math.cos(tilt) - w * math.sin(tilt)
+            bz = v * math.sin(tilt) + w * math.cos(tilt)
+            lon = math.atan2(u, bz)
+            rib = (lon / (math.tau / ribs)) % 1
+            ridge = abs(rib - 0.5) * 2          # 1 on a ridge, 0 in a groove
+            shade = max(0, u * lx + v * ly + w * lz)
+            b = 0.25 + 0.6 * shade + 0.14 * (ridge - 0.5) * (1 - abs(by)) + rnd.uniform(-0.02, 0.02)
+            sp.put((x, y), rmp, 1 + b * 8)
+            # spines in tufts along the ridges, more visible towards the edges
+            near_pole = -by > 0.86
+            if ridge > 0.88 and not near_pole and (round(by * 30) % 3 == 0):
+                sp.put((x, y), spine, 4 + 4 * shade)
+    # woolly crown where the ribs meet (slightly above the middle, because we look down on it)
+    py = cy - ry * math.sin(tilt) * 0.95
+    for y in range(int(py) - 3, int(py) + 4):
+        for x in range(int(cx) - 6, int(cx) + 7):
+            if ((x - cx) / 6.2) ** 2 + ((y - py) / 2.6) ** 2 <= 1:
+                sp.put((x, y), ramp("#e9d6a0"), 5 + 3 * (x < cx) + rnd.uniform(-0.6, 0.6))
 
 
 def orchid(sp, rnd, var):
@@ -566,7 +624,7 @@ def orchid(sp, rnd, var):
             sp.put(c, ramp("#cfe0b0"), 6)
 
 
-def spider_plant(sp, rnd, var):
+def spider_plant(sp, rnd, var, hanging=False):
     sx, sy = SOIL
     n = 19
     order = sorted(range(n), key=lambda k: -abs(k - n / 2))
@@ -579,14 +637,15 @@ def spider_plant(sp, rnd, var):
         if var:  # 'Vittatum': a creamy stripe down the middle
             sp.recolour({c for c in cells if any(abs(c[0] - mx) + abs(c[1] - my) < 0.9 for mx, my in lf["mid"])},
                         CREAM, 1)
-    for side, reach in ((1, 30), (-1, 22)):  # runners with babies dangling over the pot
+    for side, reach in ((1, 30), (-1, 22)):  # runners with babies: dangling, or resting beside the pot
         if side == -1 and rnd.random() < 0.4:
             continue
-        runner = curve((sx + side * 3, sy - 6), (sx + side * reach, sy - 18), (sx + side * (reach + 4), sy + 20), 18)
+        drop = rnd.uniform(36, 48) if hanging else GROUND - 2
+        runner = curve((sx + side * 3, sy - 6), (sx + side * reach, sy - 18), (sx + side * (reach + 4), sy + drop), 18)
         sp.stroke(runner, ramp("#a8a86a"), 1, 5)
         bx, by = runner[-1]
         for a in (-1.1, -0.5, 0.0, 0.6, 1.2):
-            lf = leaf(bx, by, rnd.uniform(5, 7), 2.4, a, "strap", droop=1.0)
+            lf = leaf(bx, by, rnd.uniform(5, 7), 2.4, a, "strap", droop=1.0 if hanging else 0.6)
             cells = sp.leaf(lf, leaf_ramp(rnd, "#5aa04a", young=True))
             if var:
                 sp.recolour({c for c in cells if any(abs(c[0] - mx) + abs(c[1] - my) < 0.6 for mx, my in lf["mid"])},
@@ -803,6 +862,9 @@ def pot(style, colour, seed):
     return body_sp.image(f"pot {style} {colour}"), lip_sp.image(f"lip {style} {colour}", outline=False), (round(cx), round(top))
 
 
+TRAILING = {"pothos", "heartleaf-philodendron", "spider-plant"}   # get a version for hanging planters
+
+
 def main():
     plants_dir, pots_dir = OUT / "plants", OUT / "pots"
     for d in (plants_dir, pots_dir):
@@ -812,12 +874,16 @@ def main():
     meta = {"plants": {}, "pots": {}}
     for sid, (name, latin, build, variegated, tip) in SPECIES.items():
         entry = {"name": name, "latin": latin, "tip": tip, "variegated": variegated, "images": {}}
-        for var in ([False, True] if variegated else [False]):
+        modes = [False, True] if sid in TRAILING else [False]
+        for var, hanging in [(v, h) for v in ([False, True] if variegated else [False]) for h in modes]:
             sp = Sprite()
-            build(sp, random.Random(sid + ("v" if var else "")), var)
+            if hanging:
+                build(sp, random.Random(sid + ("v" if var else "")), var, hanging=True)
+            else:
+                build(sp, random.Random(sid + ("v" if var else "")), var)
             img = sp.image(sid)
             box = img.getbbox()
-            stem = f"{sid}{'-variegated' if var else ''}"
+            stem = f"{sid}{'-variegated' if var else ''}{'-hanging' if hanging else ''}"
             split = SOIL[1] + 2   # rows below this hang in front of the pot
             upper = img.crop((box[0], box[1], box[2], split))
             upper.save(plants_dir / f"{stem}.png")
@@ -825,7 +891,7 @@ def main():
             if box[3] > split:
                 img.crop((box[0], split, box[2], box[3])).save(plants_dir / f"{stem}-hang.png")
                 info["hang"] = f"plants/{stem}-hang.png"
-            entry["images"]["variegated" if var else "plain"] = info
+            entry["images"][("variegated" if var else "plain") + ("-hanging" if hanging else "")] = info
         meta["plants"][sid] = entry
     for style, colours in POT_COLOURS.items():
         meta["pots"][style] = {}

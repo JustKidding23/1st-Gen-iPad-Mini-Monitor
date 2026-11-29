@@ -18,7 +18,7 @@
           "file": "plants/monstera-variegated.png",
           "soil": [
             45,
-            72
+            77
           ],
           "hang": "plants/monstera-variegated-hang.png"
         }
@@ -33,18 +33,34 @@
         "plain": {
           "file": "plants/pothos.png",
           "soil": [
-            24,
-            33
+            61,
+            39
           ],
           "hang": "plants/pothos-hang.png"
+        },
+        "plain-hanging": {
+          "file": "plants/pothos-hanging.png",
+          "soil": [
+            32,
+            40
+          ],
+          "hang": "plants/pothos-hanging-hang.png"
         },
         "variegated": {
           "file": "plants/pothos-variegated.png",
           "soil": [
-            24,
-            41
+            57,
+            42
           ],
           "hang": "plants/pothos-variegated-hang.png"
+        },
+        "variegated-hanging": {
+          "file": "plants/pothos-variegated-hanging.png",
+          "soil": [
+            33,
+            42
+          ],
+          "hang": "plants/pothos-variegated-hanging-hang.png"
         }
       }
     },
@@ -108,7 +124,7 @@
         "variegated": {
           "file": "plants/peace-lily-variegated.png",
           "soil": [
-            32,
+            35,
             64
           ]
         }
@@ -131,7 +147,7 @@
           "file": "plants/fiddle-leaf-fig-variegated.png",
           "soil": [
             22,
-            78
+            74
           ]
         }
       }
@@ -177,9 +193,10 @@
         "plain": {
           "file": "plants/golden-barrel-cactus.png",
           "soil": [
-            19,
-            33
-          ]
+            22,
+            36
+          ],
+          "hang": "plants/golden-barrel-cactus-hang.png"
         }
       }
     },
@@ -208,18 +225,34 @@
         "plain": {
           "file": "plants/heartleaf-philodendron.png",
           "soil": [
-            24,
-            43
+            58,
+            35
           ],
           "hang": "plants/heartleaf-philodendron-hang.png"
+        },
+        "plain-hanging": {
+          "file": "plants/heartleaf-philodendron-hanging.png",
+          "soil": [
+            32,
+            39
+          ],
+          "hang": "plants/heartleaf-philodendron-hanging-hang.png"
         },
         "variegated": {
           "file": "plants/heartleaf-philodendron-variegated.png",
           "soil": [
-            24,
-            37
+            64,
+            42
           ],
           "hang": "plants/heartleaf-philodendron-variegated-hang.png"
+        },
+        "variegated-hanging": {
+          "file": "plants/heartleaf-philodendron-variegated-hanging.png",
+          "soil": [
+            32,
+            41
+          ],
+          "hang": "plants/heartleaf-philodendron-variegated-hanging-hang.png"
         }
       }
     },
@@ -237,6 +270,14 @@
           ],
           "hang": "plants/spider-plant-hang.png"
         },
+        "plain-hanging": {
+          "file": "plants/spider-plant-hanging.png",
+          "soil": [
+            27,
+            34
+          ],
+          "hang": "plants/spider-plant-hanging-hang.png"
+        },
         "variegated": {
           "file": "plants/spider-plant-variegated.png",
           "soil": [
@@ -244,6 +285,14 @@
             32
           ],
           "hang": "plants/spider-plant-variegated-hang.png"
+        },
+        "variegated-hanging": {
+          "file": "plants/spider-plant-variegated-hanging.png",
+          "soil": [
+            33,
+            32
+          ],
+          "hang": "plants/spider-plant-variegated-hanging-hang.png"
         }
       }
     },
@@ -294,8 +343,8 @@
         "plain": {
           "file": "plants/aloe-vera.png",
           "soil": [
-            30,
-            45
+            32,
+            42
           ],
           "hang": "plants/aloe-vera-hang.png"
         }
