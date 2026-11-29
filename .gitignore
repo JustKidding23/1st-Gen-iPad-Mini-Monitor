@@ -1,3 +1,5 @@
 vendor/
 build/
 *.ipa
+__pycache__/
+*.pyc
