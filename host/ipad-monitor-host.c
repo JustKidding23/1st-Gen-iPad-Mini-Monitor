@@ -28,6 +28,7 @@
 #include <usbmuxd.h>
 #include <wayland-client.h>
 
+#include "placement.h"
 #include "protocol.h"
 #include "zkde-screencast-unstable-v1-client-protocol.h"
 
@@ -46,6 +47,9 @@ static struct {
     int width, height;      /* of the screen that exists now (0 = none) */
     int want_w, want_h;     /* what the iPad last asked for */
     guint retry;            /* timer that rebuilds the screen after an error */
+    guint place_timer;      /* places a new screen, then saves where it is now and then */
+    int place_tries;
+    gboolean placed;
     GMainLoop *loop;
     GstElement *pipeline, *encoder;
 
@@ -102,6 +106,7 @@ static void request_keyframe(void)
 static void screen_destroy(void);
 static void screen_set_size(int w, int h);
 static void screen_retry_later(void);
+static gboolean place_now(gpointer data);
 
 static void disconnect_ipad(const char *why)
 {
@@ -348,6 +353,9 @@ static void stream_created(void *data, struct zkde_screencast_stream_unstable_v1
     (void)s;
     st.node = node;
     LOG("virtual screen %dx%d ready (PipeWire node %u)", st.width, st.height, node);
+    st.place_tries = 0;
+    if (!st.place_timer)
+        st.place_timer = g_timeout_add(300, place_now, NULL);
     if (!start_pipeline()) {
         LOG("no H.264 encoder worked");
         screen_destroy();
@@ -390,8 +398,39 @@ static void registry_remove(void *data, struct wl_registry *reg, uint32_t name)
 
 static const struct wl_registry_listener registry_listener = {registry_global, registry_remove};
 
+/* Landscape and portrait get their own names, so KDE keeps a separate saved setting for each. */
+static const char *screen_name(void)
+{
+    return st.height > st.width ? "iPad-portrait" : "iPad";
+}
+
+static gboolean remember_now(gpointer data)
+{
+    (void)data;
+    placement_remember(screen_name());
+    return G_SOURCE_CONTINUE;
+}
+
+static gboolean place_now(gpointer data)
+{
+    (void)data;
+    if (placement_apply(screen_name()) || ++st.place_tries >= 20) {
+        st.placed = st.place_tries < 20;
+        st.place_timer = st.placed ? g_timeout_add_seconds(15, remember_now, NULL) : 0;
+        return G_SOURCE_REMOVE;
+    }
+    return G_SOURCE_CONTINUE;
+}
+
 static void screen_destroy(void)
 {
+    if (st.place_timer) {
+        g_source_remove(st.place_timer);
+        st.place_timer = 0;
+    }
+    if (st.stream && st.placed)
+        placement_remember(screen_name());
+    st.placed = FALSE;
     if (st.pipeline) {
         gst_element_set_state(st.pipeline, GST_STATE_NULL);
         gst_object_unref(st.pipeline);
@@ -429,9 +468,10 @@ static void screen_set_size(int w, int h)
     const uint32_t pointer = ZKDE_SCREENCAST_UNSTABLE_V1_POINTER_EMBEDDED;
     if (st.screencast_version >= 4)
         st.stream = zkde_screencast_unstable_v1_stream_virtual_output_with_description(
-            st.screencast, "iPad", "iPad mini", w, h, scale, pointer);
+            st.screencast, screen_name(), "iPad mini", w, h, scale, pointer);
     else
-        st.stream = zkde_screencast_unstable_v1_stream_virtual_output(st.screencast, "iPad", w, h, scale, pointer);
+        st.stream = zkde_screencast_unstable_v1_stream_virtual_output(st.screencast, screen_name(), w, h, scale,
+                                                                      pointer);
     zkde_screencast_stream_unstable_v1_add_listener(st.stream, &stream_listener, NULL);
     wl_display_flush(st.display);
 }
