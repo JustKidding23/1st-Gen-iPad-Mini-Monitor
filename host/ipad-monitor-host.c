@@ -51,6 +51,8 @@ static struct {
     guint place_timer;      /* places a new screen, then saves where it is now and then */
     int place_tries;
     gboolean placed;
+    gint usb_devices;       /* iOS devices on USB, counted from usbmuxd events (any thread) */
+    guint connect_timer;    /* retries the app while a device is attached */
     GMainLoop *loop;
     GstElement *pipeline, *encoder;
 
@@ -108,6 +110,7 @@ static void screen_destroy(void);
 static void screen_set_size(int w, int h);
 static void screen_retry_later(void);
 static gboolean place_now(gpointer data);
+static gboolean on_usb_change(gpointer data);
 
 static void disconnect_ipad(const char *why)
 {
@@ -126,6 +129,7 @@ static void disconnect_ipad(const char *why)
     st.inlen = 0;
     st.want_w = st.want_h = 0;
     screen_destroy();
+    g_idle_add(on_usb_change, NULL); /* reconnect if the iPad is still plugged in (app restarted) */
 }
 
 static gboolean on_ipad_readable(gint fd, GIOCondition cond, gpointer data)
@@ -177,8 +181,10 @@ static gboolean on_ipad_readable(gint fd, GIOCondition cond, gpointer data)
 static gboolean try_connect_ipad(gpointer data)
 {
     (void)data;
-    if (st.fd >= 0)
-        return G_SOURCE_CONTINUE;
+    if (st.fd >= 0 || g_atomic_int_get(&st.usb_devices) <= 0) {
+        st.connect_timer = 0; /* connected, or nothing plugged in: wait for the next usbmuxd event */
+        return G_SOURCE_REMOVE;
+    }
     usbmuxd_device_info_t *list = NULL;
     int n = usbmuxd_get_device_list(&list);
     int fd = -1;
@@ -201,7 +207,33 @@ static gboolean try_connect_ipad(gpointer data)
     st.fd_watch = g_unix_fd_add(fd, G_IO_IN | G_IO_HUP | G_IO_ERR, on_ipad_readable, NULL);
     LOG("iPad connected over USB");
     request_keyframe();
-    return G_SOURCE_CONTINUE;
+    st.connect_timer = 0;
+    return G_SOURCE_REMOVE;
+}
+
+/* Main thread: something was plugged in or out, or a connection ended. Retry once a second while an
+ * iOS device is attached (the app may still be starting); otherwise do nothing until the next event. */
+static gboolean on_usb_change(gpointer data)
+{
+    (void)data;
+    if (st.fd < 0 && g_atomic_int_get(&st.usb_devices) > 0 && !st.connect_timer) {
+        st.connect_timer = g_timeout_add_seconds(1, try_connect_ipad, NULL);
+        try_connect_ipad(NULL);
+    }
+    return G_SOURCE_REMOVE;
+}
+
+/* libusbmuxd's own thread. */
+static void on_usbmuxd_event(const usbmuxd_event_t *ev, void *data)
+{
+    (void)data;
+    if (ev->device.conn_type != CONNECTION_TYPE_USB)
+        return;
+    if (ev->event == UE_DEVICE_ADD)
+        g_atomic_int_inc(&st.usb_devices);
+    else if (ev->event == UE_DEVICE_REMOVE && g_atomic_int_get(&st.usb_devices) > 0)
+        g_atomic_int_add(&st.usb_devices, -1);
+    g_idle_add(on_usb_change, NULL);
 }
 
 /* ---------- encoded frames ---------- */
@@ -552,10 +584,14 @@ int main(int argc, char **argv)
     g_unix_fd_add(wl_display_get_fd(st.display), G_IO_IN | G_IO_HUP | G_IO_ERR, on_wayland, NULL);
     g_unix_signal_add(SIGINT, on_signal, NULL);
     g_unix_signal_add(SIGTERM, on_signal, NULL);
-    g_timeout_add_seconds(1, try_connect_ipad, NULL);
+    usbmuxd_subscription_context_t usb_sub = NULL;
+    if (usbmuxd_events_subscribe(&usb_sub, on_usbmuxd_event, NULL) != 0)
+        LOG("cannot watch USB for the iPad (is usbmuxd installed?)");
     g_timeout_add_seconds(5, report_stats, NULL);
     g_main_loop_run(st.loop);
 
+    if (usb_sub)
+        usbmuxd_events_unsubscribe(usb_sub);
     disconnect_ipad("exiting");
     wl_display_flush(st.display);
     wl_display_disconnect(st.display);
