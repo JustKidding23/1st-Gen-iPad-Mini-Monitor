@@ -1,3 +1,5 @@
+<img src="docs/icon.png" alt="App icon: a pixel art variegated philodendron in a pink pot on a blue background" width="96" align="right">
+
 # 1st Gen IPad Mini Monitor
 
 Turns a first-generation iPad mini (iOS 9.3.5) into a USB second monitor for Linux with KDE Plasma on Wayland.

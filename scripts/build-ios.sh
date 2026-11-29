@@ -24,6 +24,8 @@ done
   -o "$APP/IPadMonitor"
 cp ios/app/Info.plist "$APP/Info.plist"
 [ $LITE = 1 ] && sed -i 's#<key>CFBundleDisplayName</key><string>Monitor</string>#<key>CFBundleDisplayName</key><string>Monitor Lite</string>#' "$APP/Info.plist"
+# App icon (themes/pixel/make_icon.py), the same for the full and lite apps.
+cp ios/app/app-icons/*.png "$APP/"
 # Menu font (Monocraft, OFL) and pixel icons.
 mkdir -p "$APP/fonts" "$APP/icons"
 cp ios/app/fonts/*.ttf ios/app/fonts/Monocraft-LICENSE.txt "$APP/fonts/"
