@@ -17,5 +17,7 @@ Built with the use of AI (Claude).
 - `host/`: the PC side (`make -C host`). It makes a KDE virtual screen, encodes it with VA-API H.264
   and streams it to the app over USB. Tested in an offscreen KWin 6.8 session on Intel graphics.
 
+Open problems and plans: [TODO.md](TODO.md).
+
 ## License
 MIT. See [CREDITS.md](CREDITS.md).
