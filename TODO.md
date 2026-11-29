@@ -22,3 +22,8 @@ Ideas, none tried yet:
 - Rotation from KDE's display settings as well as the iPad.
 
 - Test on an AMD GPU (`vah264enc`, constant bitrate), not just Intel.
+
+## Shelved
+- Coloured sketch (ink and watercolour) and minimal (flat geometric) art styles. Pixel art is the only theme;
+  the design is in docs/menu-design.md and the first research in docs/art-references.md, if anyone picks them up.
+
