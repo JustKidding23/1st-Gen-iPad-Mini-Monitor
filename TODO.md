@@ -17,8 +17,8 @@ Ideas, none tried yet:
 ## Planned
 - More clock themes, including realism (public-domain botanical photos or illustrations, owner to choose).
 - An easy way to add your own themes (e.g. pushed from the PC over USB instead of copied by hand).
-- Constant 60 fps on/off (instead of only sending frames when the screen changes), in the iPad settings
-  menu and in a KDE tray icon, kept in sync.
+
+
 - Rotation from KDE's display settings as well as the iPad.
 - Touch input, if it stays simple.
 - Test on an AMD GPU (`vah264enc`, constant bitrate), not just Intel.

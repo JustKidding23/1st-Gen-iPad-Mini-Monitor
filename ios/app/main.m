@@ -154,6 +154,7 @@ static void forEachNAL(const uint8_t *d, size_t len, void (^block)(const uint8_t
 - (void)linkConnected;
 - (void)linkDisconnected;
 - (void)linkVideo:(NSData *)au;
+- (void)linkSet60fps:(BOOL)on;
 @end
 
 @interface Link : NSObject
@@ -251,6 +252,9 @@ static BOOL writeAll(int fd, const void *buf, size_t len) {
         if (len && !readAll(c, body.mutableBytes, len)) return;
         if (hdr[0] == IPM_MSG_VIDEO) {
             dispatch_async(dispatch_get_main_queue(), ^{ [self.delegate linkVideo:body]; });
+        } else if (hdr[0] == IPM_MSG_SET_60FPS && len >= 1) {
+            BOOL on = ((const uint8_t *)body.bytes)[0] != 0;
+            dispatch_async(dispatch_get_main_queue(), ^{ [self.delegate linkSet60fps:on]; });
         }
     }
 }
@@ -312,6 +316,7 @@ static NSString *const kThemeKey = @"theme";
 static NSString *const kHoursKey = @"hours";        // 12 (default) or 24
 static NSString *const kClockTypeKey = @"clockType"; // 0 analogue (default), 1 digital
 static NSString *const kClockOnlyKey = @"clockOnly"; // YES: the PC gets no screen, the clock stays up
+static NSString *const kFps60Key = @"fps60";         // YES: the PC sends a steady 60 frames a second
 
 static BOOL clockOnly(void) { return [NSUserDefaults.standardUserDefaults boolForKey:kClockOnlyKey]; }
 
@@ -482,6 +487,7 @@ static NSInteger hoursSetting(void) {
 }
 
 - (void)reloadMenu { [_menu reloadTabs:[self menuTabs]]; }
+- (void)sendHello { [self sendHelloWithSize:self.view.bounds.size]; }
 
 - (NSArray<MenuTab *> *)menuTabs {
     __weak RootController *me = self;
@@ -630,6 +636,13 @@ static NSInteger hoursSetting(void) {
             [me clockOnlyChanged];
         }],
         [MenuItem note:@"On: the PC stops using the iPad as a screen and the clock stays up."],
+        [MenuItem picker:@"Constant 60 fps" values:@[@"Off", @"On"] index:[d boolForKey:kFps60Key]
+                 changed:^(NSInteger i) {
+            [d setBool:i == 1 forKey:kFps60Key];
+            [me sendHello];
+        }],
+        [MenuItem note:@"On: the PC sends 60 frames a second all the time. Off: only when something changes, "
+                        "which uses less of the PC. Also in the iPad Monitor tray icon on the PC."],
         [MenuItem button:@"Close app" action:^{ [me closeApp]; }],
         [MenuItem note:@"Closes the app so you can use the iPad. It comes back after a restart or when you "
                         "open Monitor again."],
@@ -710,7 +723,8 @@ static NSInteger hoursSetting(void) {
     uint32_t w = htonl((uint32_t)(s.width * k)), h = htonl((uint32_t)(s.height * k));
     memcpy(p, &w, 4);
     memcpy(p + 4, &h, 4);
-    p[8] = clockOnly() ? IPM_HELLO_CLOCK_ONLY : 0;
+    p[8] = (clockOnly() ? IPM_HELLO_CLOCK_ONLY : 0) |
+           ([NSUserDefaults.standardUserDefaults boolForKey:kFps60Key] ? IPM_HELLO_60FPS : 0);
     [_link sendType:IPM_MSG_HELLO payload:[NSData dataWithBytes:p length:sizeof p]];
 }
 
@@ -723,6 +737,13 @@ static NSInteger hoursSetting(void) {
        withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator {
     [super viewWillTransitionToSize:size withTransitionCoordinator:coordinator];
     [self sendHelloWithSize:size];
+}
+
+// The PC's tray icon changed the 60 fps setting: save it and confirm with a new HELLO.
+- (void)linkSet60fps:(BOOL)on {
+    [NSUserDefaults.standardUserDefaults setBool:on forKey:kFps60Key];
+    [self sendHelloWithSize:self.view.bounds.size];
+    [self reloadMenu];
 }
 
 - (void)linkDisconnected {

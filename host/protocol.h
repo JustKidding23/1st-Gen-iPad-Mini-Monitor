@@ -18,6 +18,7 @@ enum {
     /* PC -> iPad */
     IPM_MSG_CONFIG = 1, /* u32 width, u32 height: pixels of the picture that follows */
     IPM_MSG_VIDEO = 2,  /* one H.264 access unit, Annex B */
+    IPM_MSG_SET_60FPS = 3, /* u8 on: the constant-60-fps setting was changed on the PC (tray icon) */
 
     /* iPad -> PC */
     IPM_MSG_HELLO = 16,    /* u32 width, u32 height: the iPad's screen pixels as it is held now;
@@ -25,6 +26,9 @@ enum {
     IPM_MSG_KEYFRAME = 20, /* no payload: the decoder lost sync, send an IDR */
 };
 
-enum { IPM_HELLO_CLOCK_ONLY = 1 }; /* the iPad wants no screen: remove the virtual screen */
+enum {
+    IPM_HELLO_CLOCK_ONLY = 1, /* the iPad wants no screen: remove the virtual screen */
+    IPM_HELLO_60FPS = 2,      /* send a steady 60 frames a second, even when nothing changes */
+};
 
 #endif

@@ -30,6 +30,7 @@
 
 #include "placement.h"
 #include "protocol.h"
+#include "tray.h"
 #include "zkde-screencast-unstable-v1-client-protocol.h"
 
 static struct {
@@ -52,6 +53,7 @@ static struct {
     int place_tries;
     gboolean placed;
     gboolean clock_only;    /* the iPad asked for no screen (its clock-only mode) */
+    gboolean fps60;         /* the iPad's "constant 60 fps" setting */
     gint usb_devices;       /* iOS devices on USB, counted from usbmuxd events (any thread) */
     guint connect_timer;    /* retries the app while a device is attached */
     GMainLoop *loop;
@@ -108,6 +110,8 @@ static void request_keyframe(void)
 }
 
 static void screen_destroy(void);
+static void apply_frame_rate(void);
+static int keepalive_ms(void);
 static void screen_set_size(int w, int h);
 static void screen_retry_later(void);
 static gboolean place_now(gpointer data);
@@ -130,6 +134,7 @@ static void disconnect_ipad(const char *why)
     st.inlen = 0;
     st.want_w = st.want_h = 0;
     st.clock_only = FALSE;
+    tray_update(FALSE, st.fps60);
     screen_destroy();
     g_idle_add(on_usb_change, NULL); /* reconnect if the iPad is still plugged in (app restarted) */
 }
@@ -168,6 +173,12 @@ static gboolean on_ipad_readable(gint fd, GIOCondition cond, gpointer data)
             w = ntohl(w);
             h = ntohl(h);
             gboolean clock_only = len >= 9 && (st.inbuf[13] & IPM_HELLO_CLOCK_ONLY);
+            gboolean fps60 = len >= 9 && (st.inbuf[13] & IPM_HELLO_60FPS);
+            if (fps60 != st.fps60) {
+                st.fps60 = fps60;
+                apply_frame_rate();
+            }
+            tray_update(TRUE, st.fps60);
             LOG("iPad screen is %ux%u%s", w, h, clock_only ? ", clock-only mode: no screen" : "");
             st.clock_only = clock_only;
             if (clock_only) {
@@ -242,6 +253,35 @@ static void on_usbmuxd_event(const usbmuxd_event_t *ev, void *data)
     else if (ev->event == UE_DEVICE_REMOVE && g_atomic_int_get(&st.usb_devices) > 0)
         g_atomic_int_add(&st.usb_devices, -1);
     g_idle_add(on_usb_change, NULL);
+}
+
+/* ---------- frame rate ---------- */
+
+/* Constant 60 fps repeats the last frame every 16 ms even when nothing changes; otherwise every opt.keepalive ms. */
+static int keepalive_ms(void)
+{
+    return st.fps60 ? 16 : opt.keepalive;
+}
+
+static void apply_frame_rate(void)
+{
+    LOG("constant 60 fps %s", st.fps60 ? "on" : "off");
+    if (!st.pipeline)
+        return;
+    GstElement *src = gst_bin_get_by_name(GST_BIN(st.pipeline), "src");
+    if (src) {
+        g_object_set(src, "keepalive-time", keepalive_ms(), NULL);
+        gst_object_unref(src);
+    }
+}
+
+/* The tray checkbox was clicked: tell the iPad, which saves it and answers with a new HELLO. */
+static void tray_toggled(gboolean fps60)
+{
+    guint8 on = fps60 ? 1 : 0;
+    g_mutex_lock(&st.lock);
+    send_msg_locked(IPM_MSG_SET_60FPS, &on, 1);
+    g_mutex_unlock(&st.lock);
 }
 
 /* ---------- encoded frames ---------- */
@@ -336,11 +376,11 @@ static gboolean start_pipeline(void)
         gchar *desc = g_strdup_printf(
             /* KWin may send no new frame when only the cursor leaves the screen, so a short
              * keepalive is what clears the cursor from the iPad quickly. */
-            "pipewiresrc path=%u do-timestamp=true keepalive-time=%d ! "
+            "pipewiresrc name=src path=%u do-timestamp=true keepalive-time=%d ! "
             "%s ! %s name=enc %s ! "
             "video/x-h264,profile=main,stream-format=byte-stream,alignment=au ! "
             "appsink name=sink sync=false drop=true max-buffers=2 emit-signals=false",
-            st.node, opt.keepalive, va ? "vapostproc ! video/x-raw(memory:VAMemory),format=NV12" : "videoconvert ! video/x-raw,format=I420",
+            st.node, keepalive_ms(), va ? "vapostproc ! video/x-raw(memory:VAMemory),format=NV12" : "videoconvert ! video/x-raw,format=I420",
             enc, args);
         g_free(args);
         VLOG("pipeline: %s", desc);
@@ -586,6 +626,7 @@ int main(int argc, char **argv)
         LOG("KWin did not offer its screencast protocol. Is the .desktop file installed with the right Exec path?");
         return 1;
     }
+    tray_start(tray_toggled);
     LOG("waiting for the iPad");
 
     st.loop = g_main_loop_new(NULL, FALSE);
