@@ -12,7 +12,15 @@
             48,
             71
           ],
-          "hang": "plants/monstera-hang.png"
+          "hang": "plants/monstera-hang.png",
+          "ropes": {
+            "back": "plants/monstera-ropes-back.png",
+            "front": "plants/monstera-ropes-front.png",
+            "soil": [
+              25,
+              93
+            ]
+          }
         },
         "variegated": {
           "file": "plants/monstera-variegated.png",
@@ -20,7 +28,15 @@
             45,
             77
           ],
-          "hang": "plants/monstera-variegated-hang.png"
+          "hang": "plants/monstera-variegated-hang.png",
+          "ropes": {
+            "back": "plants/monstera-variegated-ropes-back.png",
+            "front": "plants/monstera-variegated-ropes-front.png",
+            "soil": [
+              25,
+              99
+            ]
+          }
         }
       }
     },
@@ -44,23 +60,39 @@
             32,
             40
           ],
-          "hang": "plants/pothos-hanging-hang.png"
+          "hang": "plants/pothos-hanging-hang.png",
+          "ropes": {
+            "back": "plants/pothos-hanging-ropes-back.png",
+            "front": "plants/pothos-hanging-ropes-front.png",
+            "soil": [
+              25,
+              62
+            ]
+          }
         },
         "variegated": {
           "file": "plants/pothos-variegated.png",
           "soil": [
-            57,
-            42
+            56,
+            41
           ],
           "hang": "plants/pothos-variegated-hang.png"
         },
         "variegated-hanging": {
           "file": "plants/pothos-variegated-hanging.png",
           "soil": [
-            33,
+            34,
             42
           ],
-          "hang": "plants/pothos-variegated-hanging-hang.png"
+          "hang": "plants/pothos-variegated-hanging-hang.png",
+          "ropes": {
+            "back": "plants/pothos-variegated-hanging-ropes-back.png",
+            "front": "plants/pothos-variegated-hanging-ropes-front.png",
+            "soil": [
+              25,
+              64
+            ]
+          }
         }
       }
     },
@@ -75,14 +107,30 @@
           "soil": [
             19,
             59
-          ]
+          ],
+          "ropes": {
+            "back": "plants/snake-plant-ropes-back.png",
+            "front": "plants/snake-plant-ropes-front.png",
+            "soil": [
+              25,
+              81
+            ]
+          }
         },
         "variegated": {
           "file": "plants/snake-plant-variegated.png",
           "soil": [
             19,
             58
-          ]
+          ],
+          "ropes": {
+            "back": "plants/snake-plant-variegated-ropes-back.png",
+            "front": "plants/snake-plant-variegated-ropes-front.png",
+            "soil": [
+              25,
+              80
+            ]
+          }
         }
       }
     },
@@ -97,14 +145,30 @@
           "soil": [
             30,
             67
-          ]
+          ],
+          "ropes": {
+            "back": "plants/zz-plant-ropes-back.png",
+            "front": "plants/zz-plant-ropes-front.png",
+            "soil": [
+              25,
+              89
+            ]
+          }
         },
         "variegated": {
           "file": "plants/zz-plant-variegated.png",
           "soil": [
             30,
             65
-          ]
+          ],
+          "ropes": {
+            "back": "plants/zz-plant-variegated-ropes-back.png",
+            "front": "plants/zz-plant-variegated-ropes-front.png",
+            "soil": [
+              25,
+              87
+            ]
+          }
         }
       }
     },
@@ -119,14 +183,30 @@
           "soil": [
             32,
             64
-          ]
+          ],
+          "ropes": {
+            "back": "plants/peace-lily-ropes-back.png",
+            "front": "plants/peace-lily-ropes-front.png",
+            "soil": [
+              25,
+              86
+            ]
+          }
         },
         "variegated": {
           "file": "plants/peace-lily-variegated.png",
           "soil": [
-            35,
+            33,
             64
-          ]
+          ],
+          "ropes": {
+            "back": "plants/peace-lily-variegated-ropes-back.png",
+            "front": "plants/peace-lily-variegated-ropes-front.png",
+            "soil": [
+              25,
+              86
+            ]
+          }
         }
       }
     },
@@ -141,14 +221,30 @@
           "soil": [
             23,
             74
-          ]
+          ],
+          "ropes": {
+            "back": "plants/fiddle-leaf-fig-ropes-back.png",
+            "front": "plants/fiddle-leaf-fig-ropes-front.png",
+            "soil": [
+              25,
+              96
+            ]
+          }
         },
         "variegated": {
           "file": "plants/fiddle-leaf-fig-variegated.png",
           "soil": [
             22,
             74
-          ]
+          ],
+          "ropes": {
+            "back": "plants/fiddle-leaf-fig-variegated-ropes-back.png",
+            "front": "plants/fiddle-leaf-fig-variegated-ropes-front.png",
+            "soil": [
+              25,
+              96
+            ]
+          }
         }
       }
     },
@@ -164,23 +260,38 @@
             34,
             41
           ],
-          "hang": "plants/boston-fern-hang.png"
+          "hang": "plants/boston-fern-hang.png",
+          "ropes": {
+            "back": "plants/boston-fern-ropes-back.png",
+            "front": "plants/boston-fern-ropes-front.png",
+            "soil": [
+              25,
+              63
+            ]
+          }
         }
       }
     },
-    "echeveria": {
-      "name": "Echeveria",
-      "latin": "Echeveria elegans",
-      "tip": "Full sun and gritty soil. Water deeply, then let it dry out.",
+    "bird-of-paradise": {
+      "name": "Bird of paradise",
+      "latin": "Strelitzia reginae",
+      "tip": "Bright light with some direct sun. Water when the top few cm are dry.",
       "variegated": null,
       "images": {
         "plain": {
-          "file": "plants/echeveria.png",
+          "file": "plants/bird-of-paradise.png",
           "soil": [
-            19,
-            15
+            38,
+            87
           ],
-          "hang": "plants/echeveria-hang.png"
+          "ropes": {
+            "back": "plants/bird-of-paradise-ropes-back.png",
+            "front": "plants/bird-of-paradise-ropes-front.png",
+            "soil": [
+              25,
+              109
+            ]
+          }
         }
       }
     },
@@ -193,10 +304,18 @@
         "plain": {
           "file": "plants/golden-barrel-cactus.png",
           "soil": [
-            22,
-            36
+            25,
+            31
           ],
-          "hang": "plants/golden-barrel-cactus-hang.png"
+          "hang": "plants/golden-barrel-cactus-hang.png",
+          "ropes": {
+            "back": "plants/golden-barrel-cactus-ropes-back.png",
+            "front": "plants/golden-barrel-cactus-ropes-front.png",
+            "soil": [
+              25,
+              53
+            ]
+          }
         }
       }
     },
@@ -212,7 +331,15 @@
             23,
             54
           ],
-          "hang": "plants/moth-orchid-hang.png"
+          "hang": "plants/moth-orchid-hang.png",
+          "ropes": {
+            "back": "plants/moth-orchid-ropes-back.png",
+            "front": "plants/moth-orchid-ropes-front.png",
+            "soil": [
+              25,
+              76
+            ]
+          }
         }
       }
     },
@@ -236,7 +363,15 @@
             32,
             39
           ],
-          "hang": "plants/heartleaf-philodendron-hanging-hang.png"
+          "hang": "plants/heartleaf-philodendron-hanging-hang.png",
+          "ropes": {
+            "back": "plants/heartleaf-philodendron-hanging-ropes-back.png",
+            "front": "plants/heartleaf-philodendron-hanging-ropes-front.png",
+            "soil": [
+              25,
+              61
+            ]
+          }
         },
         "variegated": {
           "file": "plants/heartleaf-philodendron-variegated.png",
@@ -252,7 +387,15 @@
             32,
             41
           ],
-          "hang": "plants/heartleaf-philodendron-variegated-hanging-hang.png"
+          "hang": "plants/heartleaf-philodendron-variegated-hanging-hang.png",
+          "ropes": {
+            "back": "plants/heartleaf-philodendron-variegated-hanging-ropes-back.png",
+            "front": "plants/heartleaf-philodendron-variegated-hanging-ropes-front.png",
+            "soil": [
+              25,
+              63
+            ]
+          }
         }
       }
     },
@@ -276,7 +419,15 @@
             27,
             34
           ],
-          "hang": "plants/spider-plant-hanging-hang.png"
+          "hang": "plants/spider-plant-hanging-hang.png",
+          "ropes": {
+            "back": "plants/spider-plant-hanging-ropes-back.png",
+            "front": "plants/spider-plant-hanging-ropes-front.png",
+            "soil": [
+              25,
+              56
+            ]
+          }
         },
         "variegated": {
           "file": "plants/spider-plant-variegated.png",
@@ -292,7 +443,15 @@
             33,
             32
           ],
-          "hang": "plants/spider-plant-variegated-hanging-hang.png"
+          "hang": "plants/spider-plant-variegated-hanging-hang.png",
+          "ropes": {
+            "back": "plants/spider-plant-variegated-hanging-ropes-back.png",
+            "front": "plants/spider-plant-variegated-hanging-ropes-front.png",
+            "soil": [
+              25,
+              54
+            ]
+          }
         }
       }
     },
@@ -307,14 +466,30 @@
           "soil": [
             14,
             65
-          ]
+          ],
+          "ropes": {
+            "back": "plants/rubber-plant-ropes-back.png",
+            "front": "plants/rubber-plant-ropes-front.png",
+            "soil": [
+              25,
+              87
+            ]
+          }
         },
         "variegated": {
           "file": "plants/rubber-plant-variegated.png",
           "soil": [
             14,
             65
-          ]
+          ],
+          "ropes": {
+            "back": "plants/rubber-plant-variegated-ropes-back.png",
+            "front": "plants/rubber-plant-variegated-ropes-front.png",
+            "soil": [
+              25,
+              87
+            ]
+          }
         }
       }
     },
@@ -330,7 +505,15 @@
             21,
             32
           ],
-          "hang": "plants/prayer-plant-hang.png"
+          "hang": "plants/prayer-plant-hang.png",
+          "ropes": {
+            "back": "plants/prayer-plant-ropes-back.png",
+            "front": "plants/prayer-plant-ropes-front.png",
+            "soil": [
+              25,
+              54
+            ]
+          }
         }
       }
     },
@@ -343,10 +526,18 @@
         "plain": {
           "file": "plants/aloe-vera.png",
           "soil": [
-            32,
-            42
+            31,
+            41
           ],
-          "hang": "plants/aloe-vera-hang.png"
+          "hang": "plants/aloe-vera-hang.png",
+          "ropes": {
+            "back": "plants/aloe-vera-ropes-back.png",
+            "front": "plants/aloe-vera-ropes-front.png",
+            "soil": [
+              25,
+              63
+            ]
+          }
         }
       }
     }
@@ -359,8 +550,7 @@
         "soil": [
           26,
           7
-        ],
-        "rope_top": null
+        ]
       },
       "whitewashed": {
         "file": "pots/terracotta-whitewashed.png",
@@ -368,8 +558,7 @@
         "soil": [
           26,
           7
-        ],
-        "rope_top": null
+        ]
       },
       "dark": {
         "file": "pots/terracotta-dark.png",
@@ -377,8 +566,7 @@
         "soil": [
           26,
           7
-        ],
-        "rope_top": null
+        ]
       }
     },
     "ceramic": {
@@ -388,8 +576,7 @@
         "soil": [
           26,
           7
-        ],
-        "rope_top": null
+        ]
       },
       "sage": {
         "file": "pots/ceramic-sage.png",
@@ -397,8 +584,7 @@
         "soil": [
           26,
           7
-        ],
-        "rope_top": null
+        ]
       },
       "blush": {
         "file": "pots/ceramic-blush.png",
@@ -406,8 +592,7 @@
         "soil": [
           26,
           7
-        ],
-        "rope_top": null
+        ]
       },
       "sky": {
         "file": "pots/ceramic-sky.png",
@@ -415,8 +600,7 @@
         "soil": [
           26,
           7
-        ],
-        "rope_top": null
+        ]
       },
       "charcoal": {
         "file": "pots/ceramic-charcoal.png",
@@ -424,8 +608,7 @@
         "soil": [
           26,
           7
-        ],
-        "rope_top": null
+        ]
       },
       "mustard": {
         "file": "pots/ceramic-mustard.png",
@@ -433,8 +616,7 @@
         "soil": [
           26,
           7
-        ],
-        "rope_top": null
+        ]
       }
     },
     "basket": {
@@ -444,8 +626,7 @@
         "soil": [
           26,
           7
-        ],
-        "rope_top": null
+        ]
       },
       "white": {
         "file": "pots/basket-white.png",
@@ -453,8 +634,7 @@
         "soil": [
           26,
           7
-        ],
-        "rope_top": null
+        ]
       },
       "dark": {
         "file": "pots/basket-dark.png",
@@ -462,8 +642,7 @@
         "soil": [
           26,
           7
-        ],
-        "rope_top": null
+        ]
       }
     },
     "hanging": {
@@ -472,11 +651,21 @@
         "lip": "pots/hanging-white-lip.png",
         "soil": [
           26,
-          33
+          7
         ],
-        "rope_top": [
-          26,
-          3
+        "ropes": [
+          [
+            7,
+            7
+          ],
+          [
+            45,
+            7
+          ],
+          [
+            26,
+            11
+          ]
         ]
       },
       "terracotta": {
@@ -484,11 +673,21 @@
         "lip": "pots/hanging-terracotta-lip.png",
         "soil": [
           26,
-          33
+          7
         ],
-        "rope_top": [
-          26,
-          3
+        "ropes": [
+          [
+            7,
+            7
+          ],
+          [
+            45,
+            7
+          ],
+          [
+            26,
+            11
+          ]
         ]
       },
       "sage": {
@@ -496,11 +695,21 @@
         "lip": "pots/hanging-sage-lip.png",
         "soil": [
           26,
-          33
+          7
         ],
-        "rope_top": [
-          26,
-          3
+        "ropes": [
+          [
+            7,
+            7
+          ],
+          [
+            45,
+            7
+          ],
+          [
+            26,
+            11
+          ]
         ]
       },
       "blush": {
@@ -508,13 +717,24 @@
         "lip": "pots/hanging-blush-lip.png",
         "soil": [
           26,
-          33
+          7
         ],
-        "rope_top": [
-          26,
-          3
+        "ropes": [
+          [
+            7,
+            7
+          ],
+          [
+            45,
+            7
+          ],
+          [
+            26,
+            11
+          ]
         ]
       }
     }
-  }
+  },
+  "rope_tile": "pots/rope-tile.png"
 }

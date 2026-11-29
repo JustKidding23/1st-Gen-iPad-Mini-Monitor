@@ -57,7 +57,7 @@ Analogue and digital in every style. **Default: minimal analogue.** All clocks u
 ## Plants
 - First 15: Monstera (*Monstera deliciosa*), Pothos (*Epipremnum aureum*), Snake plant (*Dracaena
   trifasciata*), ZZ plant (*Zamioculcas zamiifolia*), Peace lily (*Spathiphyllum wallisii*), Fiddle-leaf
-  fig (*Ficus lyrata*), Boston fern (*Nephrolepis exaltata*), Echeveria (*Echeveria elegans*), Golden barrel
+  fig (*Ficus lyrata*), Boston fern (*Nephrolepis exaltata*), Bird of paradise (*Strelitzia reginae*), Golden barrel
   cactus (*Echinocactus grusonii*), Moth orchid (*Phalaenopsis*), Heartleaf philodendron (*Philodendron
   hederaceum*), Spider plant (*Chlorophytum comosum*), Rubber plant (*Ficus elastica*), Prayer plant
   (*Maranta leuconeura*), Aloe vera (*Aloe vera*).

@@ -14,6 +14,9 @@ included in this project; the art in `themes/` is drawn from scratch by code. Th
 | [Pixelblog 15: Plant Life](https://www.slynyrd.com/blog/2019/3/7/pixelblog-15-plant-life) by Raymond Schlitter (Slynyrd) | Leaf shape types (heart, ovate, lanceolate...), two-tone leaves split along the midrib |
 | [Pixel art outlines, part 2](https://lospec.com/articles/pixel-art-outlines-part-2-using-color) (Lospec) | Coloured, selective outlines |
 
+| Photos of *Echinocactus grusonii* and *Strelitzia reginae* on [Wikimedia Commons](https://commons.wikimedia.org/) | How the real plants grow: the barrel's dense golden spines, tight ribs, flat woolly crown; bird of paradise paddle leaves, pale midribs, tears, the orange and blue flower |
+| [Pixel Cactus](https://kamioo.itch.io/pixel-cactus) by kamioo, [Ultimate Cactus Pack](https://letspixel.itch.io/ultimate-cactus-pack) by letspixel | Pixel cacti: spine dots, outlines |
+
 **Rules taken from them**
 - Draw at pixel size (plants about 32 to 48 px tall); never shrink a smooth drawing.
 - A dark outline around the whole plant in a very dark green-brown, never pure black. The gaps between

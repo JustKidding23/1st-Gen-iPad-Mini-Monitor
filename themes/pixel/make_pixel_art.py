@@ -25,10 +25,10 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 OUT = Path(__file__).resolve().parent
-CW, CH = 168, 156   # canvas per plant (wide: vines can lie along the surface)
+CW, CH = 168, 170   # canvas per plant (wide: vines can lie along the surface)
 GROUND = 31         # rows from the soil line down to the surface a standing pot rests on
 RIM_X = 20          # half-width of a pot's rim at the soil line
-SOIL = (84, 84)     # where the plant meets the soil
+SOIL = (84, 98)     # where the plant meets the soil
 TONES = 10
 
 
@@ -75,6 +75,7 @@ class Sprite:
     def __init__(self, w=CW, h=CH):
         self.w, self.h = w, h
         self.cell = {}  # (x, y) -> [ramp, tone]
+        self.no_outline = set()  # thin details (spines) that shouldn't get an outline
 
     def raster(self, pts):
         m = Image.new("1", (self.w, self.h), 0)
@@ -156,21 +157,21 @@ class Sprite:
         for c in cells:
             self.cell.pop(c, None)
 
-    def image(self, name="sprite", outline=True):
+    def image(self, name="sprite", outline=True, top_ok=False):
         """Soft outline: a few shades darker than the neighbouring colour, gentler on the lit (top-left) side."""
         img = Image.new("RGBA", (self.w, self.h), (0, 0, 0, 0))
         for (x, y), (r, t) in self.cell.items():
             img.putpixel((x, y), r[t])
         for (x, y) in [(x, y) for y in range(self.h) for x in range(self.w) if outline and (x, y) not in self.cell]:
             near = [((nx, ny), self.cell[(nx, ny)]) for nx, ny in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1))
-                    if (nx, ny) in self.cell]
+                    if (nx, ny) in self.cell and (nx, ny) not in self.no_outline]
             if not near:
                 continue
             (nx, ny), (r, t) = max(near, key=lambda kv: kv[1][1])
             lit = nx > x or ny > y   # the outline pixel is above/left of the shape
             img.putpixel((x, y), r[max(0, t - (3 if lit else 5))])
         box = img.getbbox()
-        if box and (box[0] == 0 or box[1] == 0 or box[2] == self.w or box[3] == self.h):
+        if box and (box[0] == 0 or (box[1] == 0 and not top_ok) or box[2] == self.w or box[3] == self.h):
             raise SystemExit(f"{name} touches the edge of its canvas {box}: make it smaller or the canvas bigger")
         return img
 
@@ -539,58 +540,88 @@ def boston_fern(sp, rnd, var):
             sp.put(c, rmp, 3)
 
 
-def echeveria(sp, rnd, var):
-    def rosette(cx, cy, scale):
-        rings = ((8, 1.6, 15, 9, -0.1), (7, 1.2, 14, 9, 0.0), (6, 0.8, 11, 8, 0.05), (4, 0.4, 8, 6, 0.1))
-        for count, spread, ln, wd, light in rings:
-            for i in range(count):
-                a = -spread + 2 * spread * i / (count - 1) + rnd.uniform(-0.08, 0.08)
-                lf = leaf(cx + math.sin(a) * 2 * scale, cy, ln * scale * rnd.uniform(0.9, 1.05), wd * scale, a,
-                          "fleshy", droop=0.25 * abs(math.sin(a)))
-                rmp = ramp(shift("#8fbcae", rnd.uniform(-0.01, 0.01), 0, rnd.uniform(-0.03, 0.03)))
-                cells = sp.leaf(lf, rmp, light=light)
-                if spread > 1.0:  # blushing tips
-                    sp.recolour({c for c in cells if (c[0] - lf["mid"][-1][0]) ** 2 + (c[1] - lf["mid"][-1][1]) ** 2
-                                 < (2.6 * scale) ** 2}, ramp("#d99aaa"))
-    rosette(SOIL[0] + 15, SOIL[1] + 1, 0.55)  # a little offset ("chick")
-    rosette(SOIL[0] - 2, SOIL[1] + 1, 1.0)
+def bird_of_paradise(sp, rnd, var):
+    """Strelitzia reginae, from photos: an upright clump of long stalks with big paddle-shaped blue-green leaves
+    (pale midrib, a few tears), and the flower: a horizontal beak with an orange fan and a blue tongue."""
+    sx, sy = SOIL
+    leaves = [(-0.62, 30, 30), (0.66, 28, 29), (-0.3, 46, 33), (0.32, 42, 32), (0.04, 56, 31), (-0.9, 18, 24),
+              (0.95, 16, 23)]
+    leaves.sort(key=lambda l: -abs(l[0]))
+    rib = ramp("#d9d2a0")
+    for lean, h, size in leaves:
+        lean += rnd.uniform(-0.08, 0.08)
+        h *= rnd.uniform(0.92, 1.08)
+        top = (sx + math.sin(lean) * h * 0.9, sy - h)
+        sp.stroke(curve((sx + lean * 4, sy), (sx + math.sin(lean) * h * 0.25, sy - h * 0.6), top), ramp("#5d7f4a"), 1, 4)
+        lf = leaf(top[0], top[1] + 1, size, size * 0.4, lean * 1.35, "oval", droop=rnd.uniform(0.15, 0.45),
+                  skew=rnd.uniform(-0.12, 0.12))
+        rmp = leaf_ramp(rnd, "#3f7a62")
+        cells = sp.leaf(lf, rmp, gloss=0.08)
+        sp.recolour(sp.raster_line(lf["mid"][1:-2]) & cells, rib, -1)
+        for _ in range(rnd.randint(0, 2)):  # tears from the edge towards the midrib, along the side veins
+            (mx, my), (nx, ny), w = at(lf, rnd.uniform(0.35, 0.8))
+            s_ = rnd.choice((-1, 1))
+            sp.cut(sp.raster_line([(mx + s_ * nx * (w + 1.5), my + s_ * ny * (w + 1.5) - 1.5),
+                                   (mx + s_ * nx * w * 0.35, my + s_ * ny * w * 0.35)]))
+    # the flower: a stalk, a beak (spathe) pointing sideways, orange sepals fanning up, a blue tongue
+    fx, fy = sx + 7, sy - 46
+    sp.stroke(curve((sx + 2, sy), (sx + 4, sy - 26), (fx, fy)), ramp("#5d7f4a"), 2, 4)
+    beak = leaf(fx - 2, fy + 1, 19, 5, 1.42, "lance", droop=0.2)
+    cells = sp.leaf(beak, ramp("#4f7a52"))
+    sp.recolour({c for c in cells if c[1] > fy}, ramp("#8a5a7a"), 0)   # purple-red underside
+    for ang, ln in ((-0.1, 13), (0.25, 15), (0.58, 12)):
+        petal = leaf(fx + 3, fy - 1, ln, 4, ang, "lance", droop=0.15)
+        sp.leaf(petal, ramp("#f08a2c"), light=0.06, separate=False)
+    tongue = leaf(fx + 4, fy - 1, 12, 3, 0.95, "lance", droop=0.1)
+    sp.leaf(tongue, ramp("#3c5fc4"), separate=False)
 
 
 def barrel_cactus(sp, rnd, var):
-    """A plump ball seen slightly from above: ribs curve over it and meet at a woolly crown."""
+    """Golden barrel, from photos: a squat ball wider than tall, many tight ribs running into a flat woolly crown,
+    covered in golden spines (so it reads golden-green), spine tips sticking out past the body."""
     sx, sy = SOIL
-    rmp = ramp("#4f8e47")
-    spine = ramp("#e8c45e")
-    rx, ry = 21, 19
-    cx, cy = sx, sy - ry + 3          # sits low, its belly hidden by the rim
-    tilt = 0.42                        # radians we look down on it
-    ribs = 16
-    lx, ly, lz = -0.55, -0.6, 0.58     # light from the top left, in front
+    body = ramp("#3f7a3c")
+    gold = ramp("#e2bf55", warm=0.02)
+    rx, ry = 22, 16
+    cx, cy = sx, sy - ry + 4
+    tilt, ribs = 0.62, 26
+    pole_y = cy - ry * math.sin(tilt)
     for y in range(int(cy - ry) - 1, int(cy + ry) + 2):
         for x in range(int(cx - rx) - 1, int(cx + rx) + 2):
             u, v = (x - cx) / rx, (y - cy) / ry
             if u * u + v * v > 1:
                 continue
             w = math.sqrt(max(0.0, 1 - u * u - v * v))
-            # back to the ball's own frame (undo looking down) to find where on the ribs this is
             by = v * math.cos(tilt) - w * math.sin(tilt)
             bz = v * math.sin(tilt) + w * math.cos(tilt)
             lon = math.atan2(u, bz)
-            rib = (lon / (math.tau / ribs)) % 1
-            ridge = abs(rib - 0.5) * 2          # 1 on a ridge, 0 in a groove
-            shade = max(0, u * lx + v * ly + w * lz)
-            b = 0.25 + 0.6 * shade + 0.14 * (ridge - 0.5) * (1 - abs(by)) + rnd.uniform(-0.02, 0.02)
-            sp.put((x, y), rmp, 1 + b * 8)
-            # spines in tufts along the ridges, more visible towards the edges
-            near_pole = -by > 0.86
-            if ridge > 0.88 and not near_pole and (round(by * 30) % 3 == 0):
-                sp.put((x, y), spine, 4 + 4 * shade)
-    # woolly crown where the ribs meet (slightly above the middle, because we look down on it)
-    py = cy - ry * math.sin(tilt) * 0.95
-    for y in range(int(py) - 3, int(py) + 4):
-        for x in range(int(cx) - 6, int(cx) + 7):
-            if ((x - cx) / 6.2) ** 2 + ((y - py) / 2.6) ** 2 <= 1:
-                sp.put((x, y), ramp("#e9d6a0"), 5 + 3 * (x < cx) + rnd.uniform(-0.6, 0.6))
+            ridge = abs(((lon / (math.tau / ribs)) % 1) - 0.5) * 2
+            light = max(0, -0.55 * u - 0.55 * v + 0.62 * w)
+            b = 0.2 + 0.62 * light + rnd.uniform(-0.03, 0.03)
+            near_top = max(0.0, -by)          # spines are densest towards the crown
+            if ridge > 0.72 or (ridge > 0.45 and rnd.random() < 0.25 + 0.5 * near_top):
+                sp.put((x, y), gold, 2 + 7 * b + 0.8 * near_top)
+            else:
+                sp.put((x, y), body, 1 + 7 * b - 0.6 * (1 - ridge))
+    # spine tips poking out around the silhouette
+    for k in range(70):
+        a = rnd.uniform(-math.pi, 0.15)
+        ex, ey = cx + math.cos(a) * rx, cy + math.sin(a) * ry
+        ln = rnd.uniform(1.5, 3.2)
+        tip = (ex + math.cos(a) * ln, ey + math.sin(a) * ln * 0.9)
+        for c in sp.raster_line([(ex, ey), tip]):
+            if c not in sp.cell:
+                sp.put(c, gold, rnd.uniform(5, 8))
+                sp.no_outline.add(c)
+    # flat woolly crown, cream to yellow, with a few brown flower remnants
+    for y in range(int(pole_y) - 3, int(pole_y) + 5):
+        for x in range(int(cx) - 9, int(cx) + 10):
+            e = ((x - cx) / 9) ** 2 + ((y - pole_y - 0.5) / 3.6) ** 2
+            if e <= 1:
+                sp.put((x, y), ramp("#ecd9a2"), 4 + 4 * (1 - e) + (1 if x < cx else 0) + rnd.uniform(-0.8, 0.8))
+    for _ in range(5):
+        c = (round(cx + rnd.uniform(-4, 4)), round(pole_y + rnd.uniform(-1, 1.5)))
+        sp.put(c, ramp("#8a5a34"), 4)
 
 
 def orchid(sp, rnd, var):
@@ -739,8 +770,8 @@ SPECIES = {
                         "Bright indirect light, no draughts. Water when the top 5 cm are dry."),
     "boston-fern": ("Boston fern", "Nephrolepis exaltata", boston_fern, None,
                     "Indirect light and humidity. Keep the soil evenly moist."),
-    "echeveria": ("Echeveria", "Echeveria elegans", echeveria, None,
-                  "Full sun and gritty soil. Water deeply, then let it dry out."),
+    "bird-of-paradise": ("Bird of paradise", "Strelitzia reginae", bird_of_paradise, None,
+                         "Bright light with some direct sun. Water when the top few cm are dry."),
     "golden-barrel-cactus": ("Golden barrel cactus", "Echinocactus grusonii", barrel_cactus, None,
                              "Full sun. Water sparingly; barely at all in winter."),
     "moth-orchid": ("Moth orchid", "Phalaenopsis", orchid, None,
@@ -777,7 +808,7 @@ def pot(style, colour, seed):
     rnd = random.Random(seed)
     rmp = ramp(colour)
     hang = style == "hanging"
-    rope_h = 26 if hang else 0
+    rope_h = 0
     h = 44 + rope_h
     body_sp, lip_sp = Sprite(POT_W + 8, h), Sprite(POT_W + 8, h)
     cx = (POT_W + 8) / 2
@@ -850,19 +881,46 @@ def pot(style, colour, seed):
                 if style == "basket" and (x + y) % 3 == 0:
                     tone -= 1.4                      # braided rim
                 lip_sp.put((x, y), rmp, tone)
-    if hang:  # ropes up from the rim, with a knot
-        rope = ramp("#b39a70")
-        for x0 in (cx - rim_rx + 2, cx + rim_rx - 2, cx):
-            if x0 == cx:
-                continue
-            body_sp.stroke([(x0, top - 1), (cx, 3)], rope, 1, 5)
-        for c in body_sp.raster([(cx + math.cos(a) * 1.5, 4 + math.sin(a) * 1.5) for a in
-                                 (k / 10 * math.tau for k in range(10))]):
-            body_sp.put(c, rope, 4)
     return body_sp.image(f"pot {style} {colour}"), lip_sp.image(f"lip {style} {colour}", outline=False), (round(cx), round(top))
 
 
 TRAILING = {"pothos", "heartleaf-philodendron", "spider-plant"}   # get a version for hanging planters
+ROPE = ramp("#b8a074")
+
+
+def rope_line(sp, p0, p1):
+    """A 2-pixel twisted jute rope from p0 to p1: the twist shows as light and dark diagonal steps."""
+    n = int(max(abs(p1[0] - p0[0]), abs(p1[1] - p0[1]))) + 1
+    for i in range(n + 1):
+        t = i / n
+        x, y = p0[0] + (p1[0] - p0[0]) * t, p0[1] + (p1[1] - p0[1]) * t
+        for j in (0, 1):
+            tone = 4.5 + (1.8 if (i + j) % 3 == 0 else 0) - (1.2 if j == 1 else 0)
+            sp.put((round(x) + j, round(y)), ROPE, tone)
+
+
+def ropes_for(info, plants_dir, stem):
+    """Rope layers for this plant in a hanging planter. Three ropes from the rim (left, right, front) meet in a knot
+    above the plant's top; a hanger runs up from the knot. Back = behind the plant, front = in front of it."""
+    top = -info["soil"][1]                      # plant top, relative to the soil point
+    knot = min(top - 6, -22)
+    y0 = knot - 16                              # the image starts a little above the knot (the hanger)
+    w = 2 * RIM_X + 10
+    ox, oy = w // 2, -y0                        # soil point inside the rope images
+    back, front = Sprite(w, oy + 10), Sprite(w, oy + 10)
+    kx, ky = ox, oy + knot
+    rope_line(back, (ox - RIM_X + 1, oy), (kx - 1, ky))
+    rope_line(back, (ox + RIM_X - 2, oy), (kx, ky))
+    rope_line(back, (kx - 1, ky), (kx - 1, 1))  # the hanger, up to the top of the image (the app extends it)
+    rope_line(front, (ox - 1, oy + round(RIM_RY)), (kx - 1, ky + 2))
+    for c in front.raster([(kx + math.cos(a) * 2.6, ky + math.sin(a) * 2.2) for a in
+                           (k / 14 * math.tau for k in range(14))]):
+        front.put(c, ROPE, 5 + (1.5 if c[0] < kx else 0) - (1 if c[1] > ky else 0))   # the knot
+    b_img = back.image(stem + " ropes", top_ok=True)   # the hanger runs off the top on purpose
+    f_img = front.image(stem + " front rope")
+    b_img.save(plants_dir / f"{stem}-ropes-back.png")
+    f_img.save(plants_dir / f"{stem}-ropes-front.png")
+    return {"back": f"plants/{stem}-ropes-back.png", "front": f"plants/{stem}-ropes-front.png", "soil": [ox, oy]}
 
 
 def main():
@@ -891,6 +949,8 @@ def main():
             if box[3] > split:
                 img.crop((box[0], split, box[2], box[3])).save(plants_dir / f"{stem}-hang.png")
                 info["hang"] = f"plants/{stem}-hang.png"
+            if hanging or sid not in TRAILING:
+                info["ropes"] = ropes_for(info, plants_dir, stem)
             entry["images"][("variegated" if var else "plain") + ("-hanging" if hanging else "")] = info
         meta["plants"][sid] = entry
     for style, colours in POT_COLOURS.items():
@@ -900,7 +960,22 @@ def main():
             body.save(pots_dir / f"{style}-{cname}.png")
             lip.save(pots_dir / f"{style}-{cname}-lip.png")
             meta["pots"][style][cname] = {"file": f"pots/{style}-{cname}.png", "lip": f"pots/{style}-{cname}-lip.png",
-                                          "soil": list(soil), "rope_top": [soil[0], 3] if style == "hanging" else None}
+                                          "soil": list(soil)}
+            if style == "hanging":  # where the three ropes tie on: left and right of the rim, and its front
+                meta["pots"][style][cname]["ropes"] = [[soil[0] - RIM_X + 1, soil[1]], [soil[0] + RIM_X - 1, soil[1]],
+                                                       [soil[0], soil[1] + round(RIM_RY)]]
+    tile = Sprite(4, 3)   # repeats upwards from the top of a back-rope image to the top of the screen
+    for i in range(3):
+        for j in (0, 1):
+            tile.put((1 + j, i), ROPE, 4.5 + (1.8 if (i + j) % 3 == 0 else 0) - (1.2 if j == 1 else 0))
+    tile_img = Image.new("RGBA", (4, 3), (0, 0, 0, 0))
+    for (x, y), (rr, t) in tile.cell.items():
+        tile_img.putpixel((x, y), rr[t])
+    for y in range(3):  # soft outline either side of the hanger, as in the rope images
+        tile_img.putpixel((0, y), ROPE[max(0, 3)])
+        tile_img.putpixel((3, y), ROPE[1])
+    tile_img.save(pots_dir / "rope-tile.png")
+    meta["rope_tile"] = "pots/rope-tile.png"
     (OUT / "pixel-art.json").write_text(json.dumps(meta, indent=2) + "\n")
     print("drew", len(meta["plants"]), "plants and", sum(len(v) for v in meta["pots"].values()), "pots")
 
