@@ -18,10 +18,13 @@ The iPad side needs a jailbroken first-generation iPad mini on iOS 9.3.5 with Op
 ## Monitor Lite
 Just the monitor: no plants, clocks or themes. When the PC isn't sending a picture the screen goes black with the
 backlight turned down. Touch, rotation, the 60 fps switch and the settings menu (hold three fingers) still work.
-Build and install it instead of the full app (same app slot on the iPad; switch back the same way without `--lite`):
+One line for a new PC: everything from the PC install above, plus Monitor Lite built and copied to the iPad over
+USB (needs the iPad jailbroken with OpenSSH; it asks for the iPad's root password once):
 ```
-scripts/build-ios.sh --lite && scripts/install-ipad.sh
+sudo pacman -S --needed git base-devel clang openssh curl wayland gst-plugins-base-libs gst-plugin-va gst-plugin-pipewire gst-plugins-ugly json-glib libusbmuxd usbmuxd && git clone https://github.com/JustKidding23/1st-Gen-iPad-Mini-Monitor.git ~/1st-Gen-iPad-Mini-Monitor && cd ~/1st-Gen-iPad-Mini-Monitor && scripts/install-pc.sh && scripts/fetch-toolchain.sh && scripts/build-ios.sh --lite && scripts/ipad-usb.sh scripts/install-ipad.sh && setsid -f ~/.local/bin/ipad-monitor-host
 ```
+Already set up? From `~/1st-Gen-iPad-Mini-Monitor`: `scripts/build-ios.sh --lite && scripts/ipad-usb.sh scripts/install-ipad.sh`.
+To go back to the full app with the plant scene, the same without `--lite`.
 
 Built with the use of AI (Claude).
 
