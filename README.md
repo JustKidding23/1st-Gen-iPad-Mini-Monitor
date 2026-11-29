@@ -14,6 +14,8 @@ Built with the use of AI (Claude).
 - `scripts/install-pc.sh` installs the PC side for your user and adds it to KDE's Autostart
   (switch it off in System Settings -> Autostart). `--uninstall` removes it. With no iPad plugged in it
   waits for usbmuxd to report one, so it uses next to nothing.
+- Touch on the iPad works like a mouse on the PC: tap to click, drag, long press to right-click, two fingers
+  to scroll (KDE's fake input protocol; no root needed).
 - A KDE tray icon while the iPad is connected, with a "Constant 60 fps" switch (also in the iPad's PC tab,
   kept in sync).
 - `host/`: the PC side (`make -C host`). It makes a KDE virtual screen, encodes it with VA-API H.264

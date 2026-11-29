@@ -223,3 +223,13 @@ void placement_remember(const char *name)
                    (!strcmp(side, "left") || !strcmp(side, "right")) ? " of" : "", off);
     }
 }
+
+gboolean placement_rect(const char *name, int *x, int *y, int *w, int *h)
+{
+    Rect m, ip;
+    gboolean have_ipad;
+    if (!read_layout(name, &m, &ip, &have_ipad, NULL) || !have_ipad)
+        return FALSE;
+    *x = ip.x, *y = ip.y, *w = ip.w, *h = ip.h;
+    return TRUE;
+}

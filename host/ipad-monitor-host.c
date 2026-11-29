@@ -32,6 +32,7 @@
 #include "protocol.h"
 #include "tray.h"
 #include "zkde-screencast-unstable-v1-client-protocol.h"
+#include "fake-input-client-protocol.h"
 
 static struct {
     const char *encoder; /* NULL = pick one */
@@ -45,6 +46,8 @@ static struct {
     struct zkde_screencast_unstable_v1 *screencast;
     uint32_t screencast_version;
     struct zkde_screencast_stream_unstable_v1 *stream;
+    struct org_kde_kwin_fake_input *fake_input;   /* touch on the iPad -> mouse on the PC */
+    int out_x, out_y, out_w, out_h;               /* the iPad screen on the desktop (0 width = unknown) */
     uint32_t node;
     int width, height;      /* of the screen that exists now (0 = none) */
     int want_w, want_h;     /* what the iPad last asked for */
@@ -110,6 +113,11 @@ static void request_keyframe(void)
 }
 
 static void screen_destroy(void);
+static void touch_pointer(double nx, double ny);
+static void touch_button(int button, int pressed);
+static void touch_scroll(int dx, int dy);
+static void refresh_rect(void);
+static const char *screen_name(void);
 static void apply_frame_rate(void);
 static int keepalive_ms(void);
 static void screen_set_size(int w, int h);
@@ -187,6 +195,18 @@ static gboolean on_ipad_readable(gint fd, GIOCondition cond, gpointer data)
             } else if (w >= 16 && h >= 16 && w <= 4096 && h <= 4096) {
                 screen_set_size((int)w, (int)h);
             }
+        } else if (type == IPM_MSG_POINTER && len >= 4) {
+            guint16 x, y;
+            memcpy(&x, st.inbuf + 5, 2);
+            memcpy(&y, st.inbuf + 7, 2);
+            touch_pointer(ntohs(x) / 65535.0, ntohs(y) / 65535.0);
+        } else if (type == IPM_MSG_BUTTON && len >= 2) {
+            touch_button(st.inbuf[5], st.inbuf[6]);
+        } else if (type == IPM_MSG_SCROLL && len >= 4) {
+            gint16 dx, dy;
+            memcpy(&dx, st.inbuf + 5, 2);
+            memcpy(&dy, st.inbuf + 7, 2);
+            touch_scroll((gint16)ntohs((guint16)dx), (gint16)ntohs((guint16)dy));
         } else if (type == IPM_MSG_KEYFRAME) {
             VLOG("iPad asked for a keyframe");
             request_keyframe();
@@ -253,6 +273,51 @@ static void on_usbmuxd_event(const usbmuxd_event_t *ev, void *data)
     else if (ev->event == UE_DEVICE_REMOVE && g_atomic_int_get(&st.usb_devices) > 0)
         g_atomic_int_add(&st.usb_devices, -1);
     g_idle_add(on_usb_change, NULL);
+}
+
+/* ---------- touch input (KDE fake input) ---------- */
+
+#define BTN_LEFT 0x110
+#define BTN_RIGHT 0x111
+
+static void refresh_rect(void)
+{
+    if (!st.stream || !placement_rect(screen_name(), &st.out_x, &st.out_y, &st.out_w, &st.out_h))
+        st.out_w = st.out_h = 0;
+}
+
+/* Moves the cursor to a point on the iPad's screen (fractions of its width and height). */
+static void touch_pointer(double nx, double ny)
+{
+    if (!st.fake_input || !st.stream)
+        return;
+    if (st.out_w <= 0)
+        refresh_rect();
+    if (st.out_w <= 0)
+        return;
+    double x = st.out_x + CLAMP(nx, 0, 1) * (st.out_w - 1), y = st.out_y + CLAMP(ny, 0, 1) * (st.out_h - 1);
+    org_kde_kwin_fake_input_pointer_motion_absolute(st.fake_input, wl_fixed_from_double(x), wl_fixed_from_double(y));
+    wl_display_flush(st.display);
+}
+
+static void touch_button(int button, int pressed)
+{
+    if (!st.fake_input)
+        return;
+    org_kde_kwin_fake_input_button(st.fake_input, button == 3 ? BTN_RIGHT : BTN_LEFT, pressed ? 1 : 0);
+    wl_display_flush(st.display);
+}
+
+/* Scroll amounts arrive in tenths of a wheel notch; KWin counts 15 per notch. */
+static void touch_scroll(int dx, int dy)
+{
+    if (!st.fake_input)
+        return;
+    if (dy)
+        org_kde_kwin_fake_input_axis(st.fake_input, 0, wl_fixed_from_double(dy * 1.5));
+    if (dx)
+        org_kde_kwin_fake_input_axis(st.fake_input, 1, wl_fixed_from_double(dx * 1.5));
+    wl_display_flush(st.display);
 }
 
 /* ---------- frame rate ---------- */
@@ -467,7 +532,10 @@ static const struct zkde_screencast_stream_unstable_v1_listener stream_listener 
 static void registry_global(void *data, struct wl_registry *reg, uint32_t name, const char *iface, uint32_t version)
 {
     (void)data;
-    if (strcmp(iface, zkde_screencast_unstable_v1_interface.name) == 0) {
+    if (strcmp(iface, org_kde_kwin_fake_input_interface.name) == 0) {
+        st.fake_input = wl_registry_bind(reg, name, &org_kde_kwin_fake_input_interface, version < 4 ? version : 4);
+        org_kde_kwin_fake_input_authenticate(st.fake_input, "iPad Monitor", "Touch on the iPad moves the mouse");
+    } else if (strcmp(iface, zkde_screencast_unstable_v1_interface.name) == 0) {
         /* Version 6 replaces "created" with "serial"; 5 keeps the node id, which pipewiresrc takes. */
         st.screencast_version = version < 5 ? version : 5;
         st.screencast = wl_registry_bind(reg, name, &zkde_screencast_unstable_v1_interface, st.screencast_version);
@@ -491,6 +559,7 @@ static gboolean remember_now(gpointer data)
 {
     (void)data;
     placement_remember(screen_name());
+    refresh_rect();   // the owner may have moved the screen
     return G_SOURCE_CONTINUE;
 }
 
@@ -498,6 +567,7 @@ static gboolean place_now(gpointer data)
 {
     (void)data;
     if (placement_apply(screen_name()) || ++st.place_tries >= 20) {
+        refresh_rect();
         st.placed = st.place_tries < 20;
         st.place_timer = st.placed ? g_timeout_add_seconds(15, remember_now, NULL) : 0;
         return G_SOURCE_REMOVE;
@@ -531,6 +601,7 @@ static void screen_destroy(void)
     }
     st.node = 0;
     st.width = st.height = 0;
+    st.out_w = st.out_h = 0;
     g_mutex_lock(&st.lock);
     st.configured = FALSE;
     g_mutex_unlock(&st.lock);
@@ -627,6 +698,8 @@ int main(int argc, char **argv)
         return 1;
     }
     tray_start(tray_toggled);
+    if (!st.fake_input)
+        LOG("KWin did not offer fake input: touch on the iPad won't work (check the .desktop file)");
     LOG("waiting for the iPad");
 
     st.loop = g_main_loop_new(NULL, FALSE);

@@ -20,5 +20,5 @@ Ideas, none tried yet:
 
 
 - Rotation from KDE's display settings as well as the iPad.
-- Touch input, if it stays simple.
+
 - Test on an AMD GPU (`vah264enc`, constant bitrate), not just Intel.

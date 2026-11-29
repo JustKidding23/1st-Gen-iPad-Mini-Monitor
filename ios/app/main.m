@@ -260,6 +260,142 @@ static BOOL writeAll(int fd, const void *buf, size_t len) {
 }
 @end
 
+#pragma mark - Touch input
+
+// Over the PC picture: touch works like a mouse. Touch moves the cursor there; a tap clicks; moving while touching
+// drags (left button held); holding still for about half a second right-clicks; two fingers scroll (the content
+// follows the fingers). Three fingers are the settings gesture, so they cancel whatever was going on.
+typedef NS_ENUM(NSInteger, TouchState) { TouchIdle, TouchPending, TouchDragging, TouchScrolling, TouchDone };
+
+@interface TouchPad : UIView
+@property(nonatomic, copy) void (^send)(uint8_t type, NSData *payload);
+@end
+
+@implementation TouchPad {
+    TouchState _state;
+    CGPoint _start, _scrollLast;
+    CGFloat _scrollRestX, _scrollRestY;
+    NSTimer *_hold;
+}
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) self.multipleTouchEnabled = YES;
+    return self;
+}
+
+- (void)pointerAt:(CGPoint)p {
+    CGSize s = self.bounds.size;
+    uint16_t v[2] = {htons((uint16_t)(MAX(0, MIN(1, p.x / s.width)) * 65535)),
+                     htons((uint16_t)(MAX(0, MIN(1, p.y / s.height)) * 65535))};
+    self.send(IPM_MSG_POINTER, [NSData dataWithBytes:v length:sizeof v]);
+}
+
+- (void)button:(uint8_t)b pressed:(BOOL)down {
+    uint8_t v[2] = {b, down ? 1 : 0};
+    self.send(IPM_MSG_BUTTON, [NSData dataWithBytes:v length:sizeof v]);
+}
+
+- (void)scrollX:(CGFloat)dx y:(CGFloat)dy {
+    // 24 points of finger travel = one wheel notch; sent in tenths of a notch
+    _scrollRestX += -dx / 2.4;
+    _scrollRestY += -dy / 2.4;
+    int16_t tx = (int16_t)_scrollRestX, ty = (int16_t)_scrollRestY;
+    if (!tx && !ty) return;
+    _scrollRestX -= tx;
+    _scrollRestY -= ty;
+    int16_t v[2] = {(int16_t)htons((uint16_t)tx), (int16_t)htons((uint16_t)ty)};
+    self.send(IPM_MSG_SCROLL, [NSData dataWithBytes:v length:sizeof v]);
+}
+
+static CGPoint centroid(NSSet<UITouch *> *touches, UIView *v) {
+    CGPoint c = CGPointZero;
+    for (UITouch *t in touches) {
+        CGPoint p = [t locationInView:v];
+        c.x += p.x / touches.count;
+        c.y += p.y / touches.count;
+    }
+    return c;
+}
+
+- (NSSet<UITouch *> *)down:(UIEvent *)event {
+    NSMutableSet *set = [NSMutableSet set];
+    for (UITouch *t in [event touchesForView:self])
+        if (t.phase != UITouchPhaseEnded && t.phase != UITouchPhaseCancelled) [set addObject:t];
+    return set;
+}
+
+- (void)stopHold {
+    [_hold invalidate];
+    _hold = nil;
+}
+
+- (void)reset {
+    [self stopHold];
+    if (_state == TouchDragging) [self button:1 pressed:NO];
+    _state = TouchIdle;
+}
+
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    NSSet *down = [self down:event];
+    if (down.count >= 3) {               // the settings gesture
+        [self reset];
+        _state = TouchDone;
+    } else if (down.count == 2) {
+        [self reset];
+        _state = TouchScrolling;
+        _scrollLast = centroid(down, self);
+        _scrollRestX = _scrollRestY = 0;
+    } else if (down.count == 1 && _state == TouchIdle) {
+        _start = [touches.anyObject locationInView:self];
+        [self pointerAt:_start];
+        _state = TouchPending;
+        _hold = [NSTimer scheduledTimerWithTimeInterval:0.55 target:self selector:@selector(held) userInfo:nil
+                                                repeats:NO];
+    }
+}
+
+- (void)held {
+    _hold = nil;
+    if (_state != TouchPending) return;
+    [self button:3 pressed:YES];         // long press: right click
+    [self button:3 pressed:NO];
+    _state = TouchDone;
+}
+
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    NSSet *down = [self down:event];
+    if (_state == TouchScrolling && down.count >= 2) {
+        CGPoint c = centroid(down, self);
+        [self scrollX:c.x - _scrollLast.x y:c.y - _scrollLast.y];
+        _scrollLast = c;
+        return;
+    }
+    if (down.count != 1) return;
+    CGPoint p = [down.anyObject locationInView:self];
+    if (_state == TouchPending && hypot(p.x - _start.x, p.y - _start.y) > 8) {
+        [self stopHold];
+        [self button:1 pressed:YES];     // moved: start dragging from where the finger came down
+        _state = TouchDragging;
+    }
+    if (_state == TouchDragging) [self pointerAt:p];
+}
+
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    if ([self down:event].count > 0) return;   // wait for the last finger
+    if (_state == TouchPending) {
+        [self stopHold];
+        [self button:1 pressed:YES];     // tap: click
+        [self button:1 pressed:NO];
+        _state = TouchIdle;
+    }
+    [self reset];
+}
+
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    [self reset];
+}
+@end
+
 #pragma mark - Keeper state
 
 // The keeper (ios/keeper) reads this file: "background" = bring the app back now,
@@ -304,6 +440,7 @@ static RotationMode rotationMode(void) {
     Link *_link;
     CFTimeInterval _lastKeyRequest;
     SceneView *_scene;        // the clock screen: plants, pots, clock
+    TouchPad *_touch;         // over the PC picture: touch works like a mouse
     BOOL _streaming;  // the PC is sending a picture
     MenuView *_menu;
     SceneView *_previewScene; // the live preview inside the menu
@@ -368,6 +505,10 @@ static NSInteger hoursSetting(void) {
     _waiting.textAlignment = NSTextAlignmentCenter;
     _waiting.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [root addSubview:_video];
+    _touch = [TouchPad new];
+    _touch.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    _touch.hidden = YES;
+    [root addSubview:_touch];
     [root addSubview:_waiting];
     _scene = [SceneView new];
     _scene.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
@@ -385,6 +526,11 @@ static NSInteger hoursSetting(void) {
     _brightnessTimer = [NSTimer scheduledTimerWithTimeInterval:30 target:self selector:@selector(applyBrightness)
                                                       userInfo:nil repeats:YES];
     _feeder = [[H264Feeder alloc] initWithLayer:_video.displayLayer];
+    __weak RootController *weakSelf = self;
+    _touch.send = ^(uint8_t type, NSData *payload) {
+        RootController *me = weakSelf;
+        if (me) [me->_link sendType:type payload:payload];
+    };
     _link = [Link new];
     _link.delegate = self;
     [_link start];
@@ -394,6 +540,7 @@ static NSInteger hoursSetting(void) {
     _video.frame = self.view.bounds;
     _waiting.frame = self.view.bounds;
     _scene.frame = self.view.bounds;
+    _touch.frame = self.view.bounds;
     _menu.frame = self.view.bounds;
 }
 
@@ -433,6 +580,7 @@ static NSInteger hoursSetting(void) {
 - (void)updateScreen {
     BOOL picture = _streaming && !clockOnly();
     _video.hidden = !picture;
+    _touch.hidden = !picture;
     _scene.hidden = picture || !_scene.clock.themeID;
     _waiting.hidden = picture || _scene.clock.themeID != nil;
     [_scene setRunning:!_scene.hidden && !_menu];

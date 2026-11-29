@@ -23,6 +23,9 @@ enum {
     /* iPad -> PC */
     IPM_MSG_HELLO = 16,    /* u32 width, u32 height: the iPad's screen pixels as it is held now;
                               then optionally u8 flags (IPM_HELLO_*) */
+    IPM_MSG_POINTER = 17,  /* u16 x, u16 y: move the cursor here (0..65535 across the iPad's screen) */
+    IPM_MSG_BUTTON = 18,   /* u8 button (1 left, 3 right), u8 pressed (1) or released (0) */
+    IPM_MSG_SCROLL = 19,   /* i16 dx, i16 dy: scroll, in tenths of a mouse-wheel notch (dy > 0 scrolls down) */
     IPM_MSG_KEYFRAME = 20, /* no payload: the decoder lost sync, send an IDR */
 };
 

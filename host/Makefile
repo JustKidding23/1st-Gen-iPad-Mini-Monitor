@@ -4,15 +4,21 @@ CFLAGS ?= -O2 -g
 CFLAGS += -Wall -Wextra -std=gnu11 $(shell pkg-config --cflags $(PKGS)) -I.
 LDLIBS = $(shell pkg-config --libs $(PKGS))
 PROTO = protocol/zkde-screencast-unstable-v1.xml
+FAKE = protocol/fake-input.xml
 
-ipad-monitor-host: ipad-monitor-host.c placement.c placement.h tray.c tray.h zkde-screencast-unstable-v1-protocol.c zkde-screencast-unstable-v1-client-protocol.h protocol.h
-	$(CC) $(CFLAGS) -o $@ ipad-monitor-host.c placement.c tray.c zkde-screencast-unstable-v1-protocol.c $(LDLIBS)
+ipad-monitor-host: ipad-monitor-host.c placement.c placement.h tray.c tray.h zkde-screencast-unstable-v1-protocol.c zkde-screencast-unstable-v1-client-protocol.h fake-input-protocol.c fake-input-client-protocol.h protocol.h
+	$(CC) $(CFLAGS) -o $@ ipad-monitor-host.c placement.c tray.c zkde-screencast-unstable-v1-protocol.c fake-input-protocol.c $(LDLIBS)
 
 zkde-screencast-unstable-v1-client-protocol.h: $(PROTO)
 	wayland-scanner client-header $< $@
 zkde-screencast-unstable-v1-protocol.c: $(PROTO)
 	wayland-scanner private-code $< $@
 
+fake-input-client-protocol.h: $(FAKE)
+	wayland-scanner client-header $< $@
+fake-input-protocol.c: $(FAKE)
+	wayland-scanner private-code $< $@
+
 clean:
-	rm -f ipad-monitor-host zkde-screencast-unstable-v1-*.[ch]
+	rm -f ipad-monitor-host zkde-screencast-unstable-v1-*.[ch] fake-input-*.[ch]
 .PHONY: clean
