@@ -5,7 +5,7 @@
 	<key>Label</key><string>io.github.justkidding23.ipadmonitor.keeper</string>
 	<key>ProgramArguments</key>
 	<array><string>/bin/sh</string><string>/usr/libexec/ipadmonitor-keeper.sh</string></array>
-	<key>StartInterval</key><integer>10</integer>
+	<key>StartInterval</key><integer>3</integer>
 	<key>RunAtLoad</key><true/>
 </dict>
 </plist>

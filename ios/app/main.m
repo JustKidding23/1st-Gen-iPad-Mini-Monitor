@@ -7,6 +7,8 @@
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/sysctl.h>
 #include <unistd.h>
 
 #include "../../host/protocol.h"
@@ -251,6 +253,36 @@ static BOOL writeAll(int fd, const void *buf, size_t len) {
 }
 @end
 
+#pragma mark - Keeper state
+
+// The keeper (ios/keeper) reads this file: "background" = bring the app back now,
+// "paused <boot time>" = leave it closed until the iPad restarts. No file = normal.
+static NSString *const kStatePath = @"/var/mobile/Library/IPadMonitor/state";
+
+static void writeState(NSString *state) {
+    mkdir("/var/mobile/Library/IPadMonitor", 0755);
+    [state writeToFile:kStatePath atomically:YES encoding:NSUTF8StringEncoding error:nil];
+}
+
+static void clearState(void) {
+    [NSFileManager.defaultManager removeItemAtPath:kStatePath error:nil];
+}
+
+static long bootTime(void) {
+    struct timeval tv = {0};
+    size_t len = sizeof tv;
+    return sysctlbyname("kern.boottime", &tv, &len, NULL, 0) == 0 ? (long)tv.tv_sec : 0;
+}
+
+#pragma mark - Settings
+
+typedef NS_ENUM(NSInteger, RotationMode) { RotationAuto = 0, RotationLandscape = 1, RotationPortrait = 2 };
+static NSString *const kRotationKey = @"rotation";
+
+static RotationMode rotationMode(void) {
+    return (RotationMode)[NSUserDefaults.standardUserDefaults integerForKey:kRotationKey];
+}
+
 #pragma mark - Screen
 
 @interface RootController : UIViewController <LinkDelegate>
@@ -267,6 +299,12 @@ static BOOL writeAll(int fd, const void *buf, size_t len) {
 - (void)loadView {
     UIView *root = [UIView new];
     root.backgroundColor = [UIColor whiteColor];
+    root.multipleTouchEnabled = YES; // the settings gesture needs three fingers
+    UILongPressGestureRecognizer *hold =
+        [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(settingsGesture:)];
+    hold.numberOfTouchesRequired = 3;
+    hold.minimumPressDuration = 1.0;
+    [root addGestureRecognizer:hold];
     _video = [VideoView new];
     _video.displayLayer.videoGravity = AVLayerVideoGravityResizeAspect;
     _video.backgroundColor = [UIColor blackColor];
@@ -293,7 +331,54 @@ static BOOL writeAll(int fd, const void *buf, size_t len) {
 }
 
 - (BOOL)prefersStatusBarHidden { return YES; }
-- (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskAll; }
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+    switch (rotationMode()) {
+    case RotationLandscape: return UIInterfaceOrientationMaskLandscape;
+    case RotationPortrait: return UIInterfaceOrientationMaskPortrait | UIInterfaceOrientationMaskPortraitUpsideDown;
+    default: return UIInterfaceOrientationMaskAll;
+    }
+}
+
+#pragma mark Settings menu (hold three fingers for one second)
+
+- (void)settingsGesture:(UILongPressGestureRecognizer *)g {
+    if (g.state == UIGestureRecognizerStateBegan && !self.presentedViewController) [self showSettings];
+}
+
+- (void)showSettings {
+    UIAlertController *menu = [UIAlertController alertControllerWithTitle:@"Monitor settings"
+                                                                   message:@"Rotation"
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    NSArray *names = @[@"Turn with the iPad", @"Always landscape", @"Always portrait"];
+    for (NSInteger i = 0; i < 3; i++) {
+        NSString *title = rotationMode() == i ? [@"\u2713 " stringByAppendingString:names[i]] : names[i];
+        [menu addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault
+                                               handler:^(UIAlertAction *a) { [self setRotation:(RotationMode)i]; }]];
+    }
+    [menu addAction:[UIAlertAction actionWithTitle:@"Close app" style:UIAlertActionStyleDestructive
+                                           handler:^(UIAlertAction *a) { [self closeApp]; }]];
+    [menu addAction:[UIAlertAction actionWithTitle:@"Done" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:menu animated:YES completion:nil];
+}
+
+- (void)setRotation:(RotationMode)mode {
+    [NSUserDefaults.standardUserDefaults setInteger:mode forKey:kRotationKey];
+    UIInterfaceOrientation now = UIApplication.sharedApplication.statusBarOrientation;
+    UIInterfaceOrientation want = now;
+    if (mode == RotationLandscape && !UIInterfaceOrientationIsLandscape(now))
+        want = UIInterfaceOrientationLandscapeLeft;
+    else if (mode == RotationPortrait && !UIInterfaceOrientationIsPortrait(now))
+        want = UIInterfaceOrientationPortrait;
+    if (want != now) // iOS only re-checks the allowed orientations when the device "turns"
+        [UIDevice.currentDevice setValue:@(want) forKey:@"orientation"];
+    [UIViewController attemptRotationToDeviceOrientation];
+}
+
+// Closes the app and tells the keeper to leave it closed until the iPad restarts.
+- (void)closeApp {
+    writeState([NSString stringWithFormat:@"paused %ld", bootTime()]);
+    exit(0);
+}
 
 // Tells the PC the screen size as the iPad is held now; the PC rebuilds its screen to match.
 - (void)sendHelloWithSize:(CGSize)s {
@@ -342,11 +427,16 @@ static BOOL writeAll(int fd, const void *buf, size_t len) {
 @implementation AppDelegate
 - (BOOL)application:(UIApplication *)app didFinishLaunchingWithOptions:(NSDictionary *)options {
     app.idleTimerDisabled = YES;
+    clearState(); // opened again: the keeper looks after it again
     self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
     self.window.rootViewController = [RootController new];
     [self.window makeKeyAndVisible];
     return YES;
 }
+
+// Home was pressed (or another app opened): the keeper brings the monitor back.
+- (void)applicationDidEnterBackground:(UIApplication *)app { writeState(@"background"); }
+- (void)applicationDidBecomeActive:(UIApplication *)app { clearState(); }
 @end
 
 int main(int argc, char *argv[]) {
