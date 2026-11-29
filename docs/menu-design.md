@@ -23,17 +23,36 @@ Agreed with the owner on 2026-11-28. This is what gets built; change it here fir
 - **Shuffle** (random combination) and **Done** at the bottom of the panel.
 
 ## Tabs (pixel icons along the top of the panel)
-1. **Clock**: face, time format (12-hour default, or 24-hour).
+1. **Clock**: theme (art style and mood), clock type (analogue/digital), time format (12-hour default,
+   or 24-hour).
 2. **Plants**: number of plants (1 to 3), layout, then Plant 1 / 2 / 3, each with its own: species,
-   art style, variegation, pot style, pot colour, plant of the day (on/off).
+   variegation, pot style, pot colour, plant of the day (on/off). The art style comes from the theme.
 3. **Colours**: background colour.
 4. **Screen**: rotation (turn with the iPad, default / always landscape / always portrait), brightness,
    dim on battery, night dimming (hours), plant name and care tip on/off, gentle animation.
 5. **PC**: constant 60 fps on/off, Close app.
 
-## Clock faces (picked separately from the plants)
-Six to start: pixel digital, pixel analogue, sketch digital, sketch analogue, minimal digital,
-minimal analogue. **Default: minimal analogue.** All clocks use 12-hour time unless 24-hour is chosen.
+## Themes are art styles (changed 2026-11-28)
+The **theme** sets the art style for everything on the clock screen: clock, plants, pots, background colours
+and accents, so a scene never mixes styles. Several themes per style (same style, different palette or
+mood, for example a "Greenhouse" and a "Night garden" in pixel art). Inside a theme you still pick the
+clock type (analogue or digital), plants, pots and colours, drawn in that theme's style.
+
+The three styles:
+- **Pixel art**: modern cozy indie look: plants roughly 32 to 64 pixels tall, soft shading, selective
+  outlines, game-like.
+- **Coloured sketch**: ink and watercolour, botanical-journal style: fine ink lines, loose washes that
+  bleed past the lines.
+- **Minimal**: flat geometric: no outlines, plants built from circles, ovals and triangles in two or three
+  flat colours.
+
+Each plant is drawn **separately for each style**, in the shape that works best in that style, after looking
+at how other artists draw that plant in that style (at least three to five references each; used only as
+reference, listed in docs/art-references.md). All plants in a style follow the same rules.
+
+## Clock faces
+Analogue and digital in every style. **Default: minimal analogue.** All clocks use 12-hour time unless
+24-hour is chosen.
 
 ## Plants
 - First 15: Monstera (*Monstera deliciosa*), Pothos (*Epipremnum aureum*), Snake plant (*Dracaena
@@ -42,7 +61,7 @@ minimal analogue. **Default: minimal analogue.** All clocks use 12-hour time unl
   cactus (*Echinocactus grusonii*), Moth orchid (*Phalaenopsis*), Heartleaf philodendron (*Philodendron
   hederaceum*), Spider plant (*Chlorophytum comosum*), Rubber plant (*Ficus elastica*), Prayer plant
   (*Maranta leuconeura*), Aloe vera (*Aloe vera*).
-- Three art styles for every plant: **coloured sketch**, **pixel art**, **minimal** (basic shapes).
+- Every plant in all three styles, each drawn to suit its style (see "Themes are art styles").
 - **Variegation**: plain or variegated, where the species has a variegated form.
 - **Pots**: terracotta, glazed ceramic, woven basket, hanging planter; a pot colour picker.
 - **Layout** picker with ready-made arrangements (for example plant left of the clock, plants either
