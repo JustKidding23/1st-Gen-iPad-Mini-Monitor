@@ -8,7 +8,9 @@ The aim: plug it in once, and it works like any other monitor from then on.
 Built with the use of AI (Claude).
 
 ## What works so far
-The 32-bit iPad build: `scripts/fetch-toolchain.sh`, then `scripts/build-linktest.sh` (x86_64 Linux, needs clang).
+- A test app for the iPad (32-bit, iOS 9). Build on x86_64 Linux with clang:
+  `scripts/fetch-toolchain.sh`, then `scripts/build-ios.sh`.
+- `scripts/install-ipad.sh` copies it to a jailbroken iPad over USB SSH and opens it.
 
 ## License
 MIT. See [CREDITS.md](CREDITS.md).
