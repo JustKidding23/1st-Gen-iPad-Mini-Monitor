@@ -1,0 +1,86 @@
+{
+  "monstera": {
+    "name": "Monstera",
+    "latin": "Monstera deliciosa",
+    "tip": "Bright indirect light. Water when the top few cm of soil are dry.",
+    "variegated": "Albo",
+    "soil": {
+      "minimal": [
+        0.4989,
+        0.9925
+      ],
+      "sketch": [
+        0.4979,
+        0.9925
+      ],
+      "pixel": [
+        0.4934,
+        0.9755
+      ],
+      "minimal-variegated": [
+        0.4916,
+        0.9925
+      ],
+      "sketch-variegated": [
+        0.4917,
+        0.9925
+      ],
+      "pixel-variegated": [
+        0.487,
+        0.9752
+      ]
+    }
+  },
+  "snake-plant": {
+    "name": "Snake plant",
+    "latin": "Dracaena trifasciata",
+    "tip": "Thrives on neglect. Let the soil dry out completely between waterings.",
+    "variegated": "Laurentii",
+    "soil": {
+      "minimal": [
+        0.4815,
+        1.0
+      ],
+      "sketch": [
+        0.4839,
+        0.9947
+      ],
+      "pixel": [
+        0.4756,
+        0.9876
+      ],
+      "minimal-variegated": [
+        0.4815,
+        1.0
+      ],
+      "sketch-variegated": [
+        0.4839,
+        0.9947
+      ],
+      "pixel-variegated": [
+        0.4756,
+        0.9876
+      ]
+    }
+  },
+  "echeveria": {
+    "name": "Echeveria",
+    "latin": "Echeveria elegans",
+    "tip": "Full sun and gritty soil. Water deeply, then let it dry out.",
+    "variegated": null,
+    "soil": {
+      "minimal": [
+        0.4843,
+        0.8905
+      ],
+      "sketch": [
+        0.4845,
+        0.8792
+      ],
+      "pixel": [
+        0.4787,
+        0.8491
+      ]
+    }
+  }
+}
