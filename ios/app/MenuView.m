@@ -29,6 +29,12 @@ UIFont *MenuFont(CGFloat size, BOOL bold) {
                ?: [UIFont fontWithName:@"Menlo-Regular" size:size];
 }
 
+static UIColor *colourFromHex(NSString *hex) {
+    unsigned v = 0;
+    [[NSScanner scannerWithString:[hex stringByReplacingOccurrencesOfString:@"#" withString:@""]] scanHexInt:&v];
+    return [UIColor colorWithRed:((v >> 16) & 255) / 255.0 green:((v >> 8) & 255) / 255.0 blue:(v & 255) / 255.0 alpha:1];
+}
+
 static UIImage *icon(NSString *name) {
     return [UIImage imageWithContentsOfFile:[NSBundle.mainBundle pathForResource:name ofType:@"png" inDirectory:@"icons"]];
 }
@@ -42,6 +48,7 @@ typedef NS_ENUM(NSInteger, MenuItemKind) { MenuItemPicker, MenuItemButton, MenuI
     MenuItemKind _kind;
     NSString *_title;
     NSArray<NSString *> *_values;
+    NSArray<NSString *> *_swatches;
     NSInteger _index;
     void (^_changed)(NSInteger);
     void (^_action)(void);
@@ -55,6 +62,13 @@ typedef NS_ENUM(NSInteger, MenuItemKind) { MenuItemPicker, MenuItemButton, MenuI
     m->_changed = changed;
     return m;
 }
++ (instancetype)picker:(NSString *)title values:(NSArray *)values swatches:(NSArray *)swatches index:(NSInteger)index
+               changed:(void (^)(NSInteger))changed {
+    MenuItem *m = [self picker:title values:values index:index changed:changed];
+    m->_swatches = swatches.count == values.count ? swatches : nil;
+    return m;
+}
+
 + (instancetype)button:(NSString *)title action:(void (^)(void))action {
     MenuItem *m = [self new];
     m->_kind = MenuItemButton;
@@ -137,6 +151,7 @@ typedef NS_ENUM(NSInteger, MenuItemKind) { MenuItemPicker, MenuItemButton, MenuI
     UIScrollView *_content;
     PixelButton *_shuffleButton, *_doneButton;
     NSTimer *_idle;
+    UIControl *_dropdown;   // the open dropdown (a full-size layer that closes it when tapped outside the list)
 }
 
 - (instancetype)initWithTabs:(NSArray<MenuTab *> *)tabs preview:(UIView *)preview {
@@ -177,6 +192,7 @@ typedef NS_ENUM(NSInteger, MenuItemKind) { MenuItemPicker, MenuItemButton, MenuI
 - (void)dealloc { [_idle invalidate]; }
 
 - (void)reloadTabs:(NSArray<MenuTab *> *)tabs {
+    [self closeDropdown];
     _tabs = tabs;
     _tab = MIN(_tab, (NSInteger)tabs.count - 1);
     for (UIButton *b in _tabButtons) [b removeFromSuperview];
@@ -253,10 +269,23 @@ typedef NS_ENUM(NSInteger, MenuItemKind) { MenuItemPicker, MenuItemButton, MenuI
             value.text = m->_values[m->_index];
             value.frame = CGRectMake(48, y, w - 96, 44);
             value.tag = 1000 + (NSInteger)n;
-            UIView *box = [[UIView alloc] initWithFrame:CGRectMake(44, y + 2, w - 88, 40)];
+            UIButton *box = [UIButton buttonWithType:UIButtonTypeCustom];
+            box.frame = CGRectMake(44, y + 2, w - 88, 40);
             box.backgroundColor = UIColor.whiteColor;
             box.layer.borderColor = GREEN_PALE.CGColor;
             box.layer.borderWidth = 3;
+            box.tag = (NSInteger)n;
+            [box addTarget:self action:@selector(openDropdown:) forControlEvents:UIControlEventTouchUpInside];
+            value.userInteractionEnabled = NO;
+            if (m->_swatches) { // a small swatch of the current colour at the left of the box
+                UIView *chip = [[UIView alloc] initWithFrame:CGRectMake(8, 10, 20, 20)];
+                chip.backgroundColor = colourFromHex(m->_swatches[m->_index]);
+                chip.layer.borderColor = GREEN_DARK.CGColor;
+                chip.layer.borderWidth = 2;
+                chip.userInteractionEnabled = NO;
+                chip.tag = 3000;
+                [box addSubview:chip];
+            }
             [_content addSubview:box];
             [_content addSubview:left];
             [_content addSubview:right];
@@ -280,10 +309,95 @@ typedef NS_ENUM(NSInteger, MenuItemKind) { MenuItemPicker, MenuItemButton, MenuI
 - (void)arrowTapped:(UIButton *)b {
     MenuItem *m = _tabs[_tab]->_items[b.tag / 2];
     NSInteger count = (NSInteger)m->_values.count;
-    m->_index = (m->_index + (b.tag % 2 ? 1 : -1) + count) % count; // wraps around
-    UILabel *value = (UILabel *)[_content viewWithTag:1000 + b.tag / 2];
+    [self choose:(m->_index + (b.tag % 2 ? 1 : -1) + count) % count item:b.tag / 2]; // wraps around
+}
+
+- (void)choose:(NSInteger)index item:(NSInteger)n {
+    MenuItem *m = _tabs[_tab]->_items[n];
+    m->_index = index;
+    UILabel *value = (UILabel *)[_content viewWithTag:1000 + n];
     value.text = m->_values[m->_index];
+    for (UIView *v in _content.subviews)
+        if ([v isKindOfClass:UIButton.class] && v.tag == n && m->_swatches)
+            [v viewWithTag:3000].backgroundColor = colourFromHex(m->_swatches[m->_index]);
     if (m->_changed) m->_changed(m->_index);
+}
+
+#pragma mark Dropdown
+
+// Tapping a picker's value opens a list of all its values, or a grid of swatches for colours.
+- (void)openDropdown:(UIButton *)box {
+    [self closeDropdown];
+    MenuItem *m = _tabs[_tab]->_items[box.tag];
+    _dropdown = [[UIControl alloc] initWithFrame:self.bounds];
+    [_dropdown addTarget:self action:@selector(closeDropdown) forControlEvents:UIControlEventTouchUpInside];
+    UIView *card = [UIView new];
+    card.backgroundColor = UIColor.whiteColor;
+    card.layer.borderColor = GREEN_DARK.CGColor;
+    card.layer.borderWidth = 3;
+    UIScrollView *list = [UIScrollView new];
+    [card addSubview:list];
+    CGRect anchor = [box convertRect:box.bounds toView:self];
+    CGFloat w = MAX(anchor.size.width, m->_swatches ? 260 : anchor.size.width), y = 6;
+    if (m->_swatches) { // grid of colour swatches with their names underneath
+        CGFloat cell = 60, cols = floor((w - 12) / cell);
+        for (NSUInteger i = 0; i < m->_values.count; i++) {
+            UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+            b.frame = CGRectMake(6 + fmod(i, cols) * cell, 6 + floor(i / cols) * (cell + 16), cell - 8, cell - 8);
+            b.backgroundColor = colourFromHex(m->_swatches[i]);
+            b.layer.borderColor = (NSInteger)i == m->_index ? GREEN.CGColor : GREEN_DARK.CGColor;
+            b.layer.borderWidth = (NSInteger)i == m->_index ? 5 : 2;
+            b.tag = (NSInteger)i;
+            [b addTarget:self action:@selector(dropdownPicked:) forControlEvents:UIControlEventTouchUpInside];
+            [list addSubview:b];
+            UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(b.frame.origin.x - 4, CGRectGetMaxY(b.frame) + 1,
+                                                                   cell, 14)];
+            l.font = MenuFont(10, NO);
+            l.textColor = INK;
+            l.textAlignment = NSTextAlignmentCenter;
+            l.adjustsFontSizeToFitWidth = YES;
+            l.text = m->_values[i];
+            [list addSubview:l];
+            y = CGRectGetMaxY(l.frame) + 8;
+        }
+    } else {
+        for (NSUInteger i = 0; i < m->_values.count; i++) {
+            UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+            b.frame = CGRectMake(3, y, w - 6, 40);
+            b.titleLabel.font = MenuFont(16, (NSInteger)i == m->_index);
+            b.titleLabel.adjustsFontSizeToFitWidth = YES;
+            [b setTitle:m->_values[i] forState:UIControlStateNormal];
+            [b setTitleColor:(NSInteger)i == m->_index ? GREEN : INK forState:UIControlStateNormal];
+            b.backgroundColor = (NSInteger)i == m->_index ? GREEN_PALE : UIColor.whiteColor;
+            b.tag = (NSInteger)i;
+            [b addTarget:self action:@selector(dropdownPicked:) forControlEvents:UIControlEventTouchUpInside];
+            [list addSubview:b];
+            y += 40;
+        }
+        y += 6;
+    }
+    list.tag = box.tag; // which item this dropdown belongs to
+    CGFloat h = MIN(y, self.bounds.size.height * 0.6);
+    CGFloat top = CGRectGetMaxY(anchor) + 2;
+    if (top + h > self.bounds.size.height - 10) top = MAX(10, anchor.origin.y - h - 2);
+    CGFloat left = MIN(anchor.origin.x, self.bounds.size.width - w - 10);
+    card.frame = CGRectMake(left, top, w, h);
+    list.frame = card.bounds;
+    list.contentSize = CGSizeMake(w, y);
+    if (!m->_swatches) list.contentOffset = CGPointMake(0, MAX(0, MIN(y - h, 40 * m->_index - h / 2 + 20)));
+    [_dropdown addSubview:card];
+    [self addSubview:_dropdown];
+}
+
+- (void)dropdownPicked:(UIButton *)b {
+    NSInteger item = b.superview.tag;
+    [self closeDropdown];
+    [self choose:b.tag item:item];
+}
+
+- (void)closeDropdown {
+    [_dropdown removeFromSuperview];
+    _dropdown = nil;
 }
 
 - (void)itemButton:(UIButton *)b {
@@ -341,6 +455,7 @@ typedef NS_ENUM(NSInteger, MenuItemKind) { MenuItemPicker, MenuItemButton, MenuI
 }
 
 - (void)close {
+    [self closeDropdown];
     [_idle invalidate];
     _idle = nil;
     if (!self.superview) return;

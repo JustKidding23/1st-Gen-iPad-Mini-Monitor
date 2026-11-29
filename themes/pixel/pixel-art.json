@@ -550,7 +550,9 @@
         "soil": [
           26,
           7
-        ]
+        ],
+        "hex": "#c4673f",
+        "bottom": 39
       },
       "whitewashed": {
         "file": "pots/terracotta-whitewashed.png",
@@ -558,7 +560,9 @@
         "soil": [
           26,
           7
-        ]
+        ],
+        "hex": "#e2cdb8",
+        "bottom": 39
       },
       "dark": {
         "file": "pots/terracotta-dark.png",
@@ -566,7 +570,9 @@
         "soil": [
           26,
           7
-        ]
+        ],
+        "hex": "#7d4c38",
+        "bottom": 39
       }
     },
     "ceramic": {
@@ -576,7 +582,9 @@
         "soil": [
           26,
           7
-        ]
+        ],
+        "hex": "#eceae2",
+        "bottom": 38
       },
       "sage": {
         "file": "pots/ceramic-sage.png",
@@ -584,7 +592,9 @@
         "soil": [
           26,
           7
-        ]
+        ],
+        "hex": "#9fb99b",
+        "bottom": 38
       },
       "blush": {
         "file": "pots/ceramic-blush.png",
@@ -592,7 +602,9 @@
         "soil": [
           26,
           7
-        ]
+        ],
+        "hex": "#e6b5ae",
+        "bottom": 38
       },
       "sky": {
         "file": "pots/ceramic-sky.png",
@@ -600,7 +612,9 @@
         "soil": [
           26,
           7
-        ]
+        ],
+        "hex": "#9fc0d6",
+        "bottom": 38
       },
       "charcoal": {
         "file": "pots/ceramic-charcoal.png",
@@ -608,7 +622,9 @@
         "soil": [
           26,
           7
-        ]
+        ],
+        "hex": "#55585e",
+        "bottom": 38
       },
       "mustard": {
         "file": "pots/ceramic-mustard.png",
@@ -616,7 +632,9 @@
         "soil": [
           26,
           7
-        ]
+        ],
+        "hex": "#d4ac4c",
+        "bottom": 38
       }
     },
     "basket": {
@@ -626,7 +644,9 @@
         "soil": [
           26,
           7
-        ]
+        ],
+        "hex": "#c8a06c",
+        "bottom": 38
       },
       "white": {
         "file": "pots/basket-white.png",
@@ -634,7 +654,9 @@
         "soil": [
           26,
           7
-        ]
+        ],
+        "hex": "#e7dfcd",
+        "bottom": 38
       },
       "dark": {
         "file": "pots/basket-dark.png",
@@ -642,7 +664,9 @@
         "soil": [
           26,
           7
-        ]
+        ],
+        "hex": "#74583a",
+        "bottom": 38
       }
     },
     "hanging": {
@@ -653,6 +677,8 @@
           26,
           7
         ],
+        "hex": "#eceae2",
+        "bottom": 28,
         "ropes": [
           [
             7,
@@ -675,6 +701,8 @@
           26,
           7
         ],
+        "hex": "#c4673f",
+        "bottom": 28,
         "ropes": [
           [
             7,
@@ -697,6 +725,8 @@
           26,
           7
         ],
+        "hex": "#9fb99b",
+        "bottom": 28,
         "ropes": [
           [
             7,
@@ -719,6 +749,8 @@
           26,
           7
         ],
+        "hex": "#e6b5ae",
+        "bottom": 28,
         "ropes": [
           [
             7,

@@ -975,7 +975,8 @@ def main():
             body.save(pots_dir / f"{style}-{cname}.png")
             lip.save(pots_dir / f"{style}-{cname}-lip.png")
             meta["pots"][style][cname] = {"file": f"pots/{style}-{cname}.png", "lip": f"pots/{style}-{cname}-lip.png",
-                                          "soil": list(soil)}
+                                          "soil": list(soil), "hex": chex,
+                                          "bottom": body.getbbox()[3]}   # last drawn row + 1 (where it stands)
             if style == "hanging":  # where the three ropes tie on: left and right of the rim, and its front
                 meta["pots"][style][cname]["ropes"] = [[soil[0] - RIM_X + 1, soil[1]], [soil[0] + RIM_X - 1, soil[1]],
                                                        [soil[0], soil[1] + round(RIM_RY)]]

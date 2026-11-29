@@ -262,6 +262,42 @@ static NSInteger topRowX(UIImage *img) {
     return found;
 }
 
+// The shelf as pixel art, `w` pixels wide. Rows 0-5: the top board seen slightly from above (pots stand on row 4);
+// 6-8: the front edge; below: two brackets and a soft shadow on the wall. Subtle on purpose.
+static UIImage *shelfImage(NSInteger w) {
+    NSInteger h = 16;
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(w, h), NO, 1);
+    CGContextRef c = UIGraphicsGetCurrentContext();
+    void (^fill)(NSString *, CGFloat, CGFloat, CGFloat, CGFloat) = ^(NSString *hex, CGFloat x, CGFloat y, CGFloat ww,
+                                                                     CGFloat hh) {
+        [hexColour(hex) setFill];
+        CGContextFillRect(c, CGRectMake(x, y, ww, hh));
+    };
+    for (NSInteger i = 0; i < 5; i++) {   // the shadow on the wall, fading out downwards
+        [[UIColor colorWithWhite:0 alpha:0.09 - i * 0.017] setFill];
+        CGContextFillRect(c, CGRectMake(2, 9 + i, w - 3, 1));
+    }
+    fill(@"#b88d5e", 1, 0, w - 2, 1);      // back edge of the top board, seen slightly from above
+    fill(@"#d6ab7a", 0, 1, w, 2);          // top board, lit
+    fill(@"#cfa372", 0, 3, w, 2);
+    fill(@"#e2bb8c", 0, 5, w, 1);          // the front corner catches the light
+    fill(@"#a87b4e", 0, 6, w, 1);          // front edge
+    fill(@"#9a6f45", 0, 7, w, 1);
+    fill(@"#7a5534", 0, 8, w, 1);          // underside shadow line
+    fill(@"#7a5534", 0, 1, 1, 8);          // ends of the board
+    fill(@"#c49868", 1, 1, 1, 5);
+    fill(@"#7a5534", w - 1, 1, 1, 8);
+    for (NSNumber *f in @[@0.12, @0.88]) { // brackets
+        CGFloat bx = round(w * f.doubleValue);
+        fill(@"#8a6440", bx, 9, 2, 6);
+        fill(@"#a0764c", bx, 9, 1, 6);
+        for (NSInteger k = 0; k < 4; k++) fill(@"#8a6440", bx + (f.doubleValue < 0.5 ? 2 + k : -1 - k), 9 + k, 1, 1);
+    }
+    UIImage *img = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return img;
+}
+
 - (void)layoutSubviews {
     [super layoutSubviews];
     for (UIView *v in _parts) [v removeFromSuperview];
@@ -346,7 +382,7 @@ static NSInteger topRowX(UIImage *img) {
         [self insertSubview:slotView belowSubview:_clock];
         [_parts addObject:slotView];
 
-        CGFloat potBottom = y + (potImg.size.height - potSY) * s;
+        CGFloat potBottom = y + (([pot[@"bottom"] doubleValue] ?: potImg.size.height) - potSY) * s;
         CGFloat lowest = potBottom;   // labels go below everything, including hanging leaves
         if (im[@"hang"]) lowest = MAX(lowest, y + (plant.size.height - soilY + [lib image:im[@"hang"]].size.height) * s);
         if (!hanging) {
@@ -377,25 +413,20 @@ static NSInteger topRowX(UIImage *img) {
             label.attributedText = text;
             CGFloat w = MIN(240, S.width / count - 12);
             CGSize fit = [label sizeThatFits:CGSizeMake(w, CGFLOAT_MAX)];
-            CGFloat top = (L.shelf && !hanging ? MAX(lowest, potBottom + 4 * s) : lowest) + 8;
+            CGFloat top = (L.shelf && !hanging ? MAX(lowest, potBottom + 13 * s) : lowest) + 6;
             label.frame = CGRectMake(x - w / 2, MIN(top, S.height - fit.height - 6), w, fit.height);
             [self insertSubview:label belowSubview:_clock];
             [_parts addObject:label];
         }
     }
-    if (L.shelf && shelfY > 0) {   // a wooden shelf under the standing pots: highlight, plank, shadow
+    if (L.shelf && shelfY > 0) {   // a wall shelf: lit top board, front edge, brackets, a soft shadow on the wall
         CGFloat s = shelfS;
-        UIView *shelf = [[UIView alloc] initWithFrame:CGRectMake(MAX(8, shelfMinX), shelfY - s,
-                                                                 MIN(S.width - 8, shelfMaxX) - MAX(8, shelfMinX), 5 * s)];
-        shelf.backgroundColor = hexColour(@"#b58a5c");
-        UIView *hi = [[UIView alloc] initWithFrame:CGRectMake(0, 0, shelf.bounds.size.width, s)];
-        hi.backgroundColor = hexColour(@"#d2a877");
-        UIView *lo = [[UIView alloc] initWithFrame:CGRectMake(0, 4 * s, shelf.bounds.size.width, s)];
-        lo.backgroundColor = hexColour(@"#8a6440");
-        [shelf addSubview:hi];
-        [shelf addSubview:lo];
-        [self insertSubview:shelf atIndex:0];
-        [_parts addObject:shelf];
+        CGFloat left = MAX(8, shelfMinX), right = MIN(S.width - 8, shelfMaxX);
+        UIImage *shelf = shelfImage((NSInteger)round((right - left) / s));
+        UIImageView *v = pixelView(shelf, 0, 0, s);
+        v.frame = CGRectMake(round(left), round(shelfY - 4 * s), shelf.size.width * s, shelf.size.height * s);
+        [self insertSubview:v atIndex:0];
+        [_parts addObject:v];
     }
     _clock.frame = self.bounds;
     BOOL digital = [NSUserDefaults.standardUserDefaults integerForKey:@"clockType"] == 1;

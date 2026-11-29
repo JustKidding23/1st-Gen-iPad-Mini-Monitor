@@ -471,10 +471,13 @@ static NSInteger hoursSetting(void) {
             [me sceneChanged:st rebuild:YES];
         }]];
         NSArray *colours = [lib coloursForPot:slot[@"pot"]];
-        NSMutableArray *colourNames = [NSMutableArray array];
-        for (NSString *c in colours) [colourNames addObject:c.capitalizedString];
+        NSMutableArray *colourNames = [NSMutableArray array], *colourHex = [NSMutableArray array];
+        for (NSString *c in colours) {
+            [colourNames addObject:c.capitalizedString];
+            [colourHex addObject:[lib pot:slot[@"pot"] colour:c][@"hex"] ?: @"#cccccc"];
+        }
         NSUInteger ci = [colours indexOfObject:slot[@"colour"]];
-        [plantItems addObject:[MenuItem picker:@"Pot colour" values:colourNames
+        [plantItems addObject:[MenuItem picker:@"Pot colour" values:colourNames swatches:colourHex
                                          index:ci == NSNotFound ? 0 : (NSInteger)ci changed:^(NSInteger i) {
             slot[@"colour"] = colours[i];
             [me sceneChanged:st rebuild:NO];
@@ -487,10 +490,14 @@ static NSInteger hoursSetting(void) {
     }
     MenuTab *plants = [MenuTab tab:@"leaf" title:@"Plants" items:plantItems];
 
-    NSMutableArray *bgNames = [NSMutableArray array];
-    for (NSArray *b in SceneSettings.backgrounds) [bgNames addObject:b[0]];
+    NSMutableArray *bgNames = [NSMutableArray array], *bgHex = [NSMutableArray array];
+    for (NSArray *b in SceneSettings.backgrounds) {
+        [bgNames addObject:b[0]];
+        [bgHex addObject:b[1]];
+    }
     MenuTab *colours = [MenuTab tab:@"palette" title:@"Colours" items:@[
-        [MenuItem picker:@"Background" values:bgNames index:[st[@"background"] integerValue] changed:^(NSInteger i) {
+        [MenuItem picker:@"Background" values:bgNames swatches:bgHex index:[st[@"background"] integerValue]
+                 changed:^(NSInteger i) {
             st[@"background"] = @(i);
             [me sceneChanged:st rebuild:NO];
         }],

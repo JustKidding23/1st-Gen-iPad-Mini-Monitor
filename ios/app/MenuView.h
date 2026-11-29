@@ -6,6 +6,9 @@
 // A picker: "< value >". `changed` is called with the new index.
 + (instancetype)picker:(NSString *)title values:(NSArray<NSString *> *)values index:(NSInteger)index
                changed:(void (^)(NSInteger index))changed;
+// A picker whose dropdown is a grid of colour swatches (one "#rrggbb" per value).
++ (instancetype)picker:(NSString *)title values:(NSArray<NSString *> *)values swatches:(NSArray<NSString *> *)swatches
+                 index:(NSInteger)index changed:(void (^)(NSInteger index))changed;
 // A button that does something, e.g. "Close app".
 + (instancetype)button:(NSString *)title action:(void (^)(void))action;
 // A line of small text.
