@@ -16,6 +16,14 @@
 #import "MenuView.h"
 #import "SceneView.h"
 
+// The lite build (scripts/build-ios.sh --lite): no plants, clocks or themes. When the PC isn't sending a picture
+// the screen is black with the backlight turned down.
+#ifdef IPM_LITE
+static const BOOL kLite = YES;
+#else
+static const BOOL kLite = NO;
+#endif
+
 #pragma mark - Video view
 
 @interface VideoView : UIView
@@ -510,9 +518,13 @@ static NSInteger hoursSetting(void) {
     _touch.hidden = YES;
     [root addSubview:_touch];
     [root addSubview:_waiting];
-    _scene = [SceneView new];
-    _scene.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    [root addSubview:_scene];
+    if (kLite) {
+        root.backgroundColor = UIColor.blackColor;
+    } else {
+        _scene = [SceneView new];
+        _scene.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [root addSubview:_scene];
+    }
     self.view = root;
     [self loadSelectedTheme];
     // the iPad's normal brightness, remembered across launches so a dimmed screen is never mistaken for it
@@ -567,6 +579,10 @@ static NSInteger hoursSetting(void) {
 }
 
 - (void)loadSelectedTheme {
+    if (kLite) {
+        [self updateScreen];
+        return;
+    }
     NSDictionary *pick = [self selectedTheme];
     for (SceneView *scene in @[_scene, _previewScene ?: _scene]) {
         scene.clock.hours = hoursSetting();
@@ -582,7 +598,7 @@ static NSInteger hoursSetting(void) {
     _video.hidden = !picture;
     _touch.hidden = !picture;
     _scene.hidden = picture || !_scene.clock.themeID;
-    _waiting.hidden = picture || _scene.clock.themeID != nil;
+    _waiting.hidden = kLite || picture || _scene.clock.themeID != nil;
     [_scene setRunning:!_scene.hidden && !_menu];
     [self applyBrightness];
 }
@@ -595,7 +611,9 @@ static NSInteger hoursSetting(void) {
     BOOL onBattery = battery == UIDeviceBatteryStateUnplugged;
     CGFloat level = _normalBrightness;
     BOOL black = NO;
-    if (!picture && !_menu) {
+    if (kLite && !picture && !_menu) {
+        level = 0;   // lite: a black screen, backlight as low as it goes
+    } else if (!picture && !_menu) {
         level = [@[@0.2, @0.45, @0.72, @1.0][MIN(MAX(setting(kBrightnessKey, 2), 0), 3)] doubleValue];
         if (isNight()) level = MIN(level, 0.08);
         NSInteger dim = setting(kBatteryDimKey, 1);
@@ -637,7 +655,33 @@ static NSInteger hoursSetting(void) {
 - (void)reloadMenu { [_menu reloadTabs:[self menuTabs]]; }
 - (void)sendHello { [self sendHelloWithSize:self.view.bounds.size]; }
 
+- (NSArray<MenuTab *> *)liteMenuTabs {
+    __weak RootController *me = self;
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    return @[
+        [MenuTab tab:@"screen" title:@"Screen" items:@[
+            [MenuItem picker:@"Rotation" values:@[@"Turn with iPad", @"Landscape", @"Portrait"] index:rotationMode()
+                     changed:^(NSInteger i) { [me setRotation:(RotationMode)i]; }],
+            [MenuItem note:@"Monitor Lite: when the PC isn't sending a picture the screen stays black."],
+        ]],
+        [MenuTab tab:@"plug" title:@"PC" items:@[
+            [MenuItem picker:@"Screen off" values:@[@"Off", @"On"] index:clockOnly() changed:^(NSInteger i) {
+                [d setBool:i == 1 forKey:kClockOnlyKey];
+                [me clockOnlyChanged];
+            }],
+            [MenuItem note:@"On: the PC stops using the iPad as a screen and it stays black."],
+            [MenuItem picker:@"Constant 60 fps" values:@[@"Off", @"On"] index:[d boolForKey:kFps60Key]
+                     changed:^(NSInteger i) {
+                [d setBool:i == 1 forKey:kFps60Key];
+                [me sendHello];
+            }],
+            [MenuItem button:@"Close app" action:^{ [me closeApp]; }],
+        ]],
+    ];
+}
+
 - (NSArray<MenuTab *> *)menuTabs {
+    if (kLite) return [self liteMenuTabs];
     __weak RootController *me = self;
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
     NSMutableDictionary *st = [SceneSettings load];
@@ -799,15 +843,22 @@ static NSInteger hoursSetting(void) {
 }
 
 - (void)showSettings {
-    _previewScene = [SceneView new];
-    _previewScene.userInteractionEnabled = NO;
-    _previewScene.clock.hours = hoursSetting();
-    if ([self selectedTheme]) [_previewScene.clock loadTheme:[self selectedTheme]];
-    [_previewScene setRunning:YES];
-    _menu = [[MenuView alloc] initWithTabs:[self menuTabs] preview:_previewScene];
+    UIView *preview;
+    if (kLite) {
+        preview = [UIView new];
+        preview.backgroundColor = UIColor.blackColor;
+    } else {
+        _previewScene = [SceneView new];
+        _previewScene.userInteractionEnabled = NO;
+        _previewScene.clock.hours = hoursSetting();
+        if ([self selectedTheme]) [_previewScene.clock loadTheme:[self selectedTheme]];
+        [_previewScene setRunning:YES];
+        preview = _previewScene;
+    }
+    _menu = [[MenuView alloc] initWithTabs:[self menuTabs] preview:preview];
     __weak RootController *me = self;
     _menu.closed = ^{ [me menuClosed]; };
-    _menu.shuffle = ^{ [me shuffle]; };
+    if (!kLite) _menu.shuffle = ^{ [me shuffle]; };
     _menu.frame = self.view.bounds;
     _menu.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [self.view addSubview:_menu];

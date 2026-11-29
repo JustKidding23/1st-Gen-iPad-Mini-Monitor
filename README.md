@@ -15,7 +15,22 @@ To update later: `cd ~/1st-Gen-iPad-Mini-Monitor && git pull && scripts/install-
 
 The iPad side needs a jailbroken first-generation iPad mini on iOS 9.3.5 with OpenSSH; see `scripts/install-ipad.sh`.
 
+## Monitor Lite
+Just the monitor: no plants, clocks or themes. When the PC isn't sending a picture the screen goes black with the
+backlight turned down. Touch, rotation, the 60 fps switch and the settings menu (hold three fingers) still work.
+Build and install it instead of the full app (same app slot on the iPad; switch back the same way without `--lite`):
+```
+scripts/build-ios.sh --lite && scripts/install-ipad.sh
+```
+
 Built with the use of AI (Claude).
+
+When the PC isn't using it as a screen, the iPad shows a pixel art plant scene with a clock:
+
+<p>
+  <img src="docs/screenshot-landscape.png" alt="Pixel art plant scene, landscape: a monstera and a snake plant on a wall shelf, a variegated pothos in a hanging planter, and a pixel clock" width="62%">
+  <img src="docs/screenshot-portrait.png" alt="Pixel art plant scene, portrait: a bird of paradise in a woven basket and a variegated spider plant, with a pixel clock" width="35%">
+</p>
 
 ## What works so far
 - A test app for the iPad (32-bit, iOS 9). Build on x86_64 Linux with clang:

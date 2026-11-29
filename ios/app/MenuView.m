@@ -432,8 +432,9 @@ typedef NS_ENUM(NSInteger, MenuItemKind) { MenuItemPicker, MenuItemButton, MenuI
     _heading.frame = CGRectMake(x, top + tabSize + 14, inner, 28);
     CGFloat bottom = 4 + panel.size.height - pad;
     CGFloat bw = (inner - 12) / 2;
+    _shuffleButton.hidden = !self.shuffle;   // nothing to shuffle (e.g. the lite build): Done gets the full width
     _shuffleButton.frame = CGRectMake(x, bottom - 50, bw, 50);
-    _doneButton.frame = CGRectMake(x + bw + 12, bottom - 50, bw, 50);
+    _doneButton.frame = self.shuffle ? CGRectMake(x + bw + 12, bottom - 50, bw, 50) : CGRectMake(x, bottom - 50, inner, 50);
     CGFloat contentTop = top + tabSize + 54;
     CGRect content = CGRectMake(x, contentTop, inner, bottom - 66 - contentTop);
     if (!CGRectEqualToRect(content, _content.frame)) {
