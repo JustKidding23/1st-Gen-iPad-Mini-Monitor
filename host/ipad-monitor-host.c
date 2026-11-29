@@ -30,6 +30,7 @@
 
 #include "placement.h"
 #include "protocol.h"
+#include "touchscreen.h"
 #include "tray.h"
 #include "zkde-screencast-unstable-v1-client-protocol.h"
 #include "fake-input-client-protocol.h"
@@ -48,6 +49,7 @@ static struct {
     struct zkde_screencast_stream_unstable_v1 *stream;
     struct org_kde_kwin_fake_input *fake_input;   /* touch on the iPad -> mouse on the PC */
     int out_x, out_y, out_w, out_h;               /* the iPad screen on the desktop (0 width = unknown) */
+    gboolean fake_touch_down[10];                 /* fallback touch through fake input: fingers down */
     uint32_t node;
     int width, height;      /* of the screen that exists now (0 = none) */
     int want_w, want_h;     /* what the iPad last asked for */
@@ -66,7 +68,7 @@ static struct {
     int fd;      /* connection to the iPad, -1 if none */
     gboolean configured;
     guint fd_watch;
-    guint8 inbuf[64];
+    guint8 inbuf[256];
     size_t inlen;
     guint64 frames, bytes, encoded;
 } st = {.fd = -1};
@@ -117,6 +119,7 @@ static void touch_pointer(double nx, double ny);
 static void touch_button(int button, int pressed);
 static void touch_scroll(int dx, int dy);
 static void refresh_rect(void);
+static void touch_fingers(const IpmTouch *t, int n);
 static const char *screen_name(void);
 static void apply_frame_rate(void);
 static int keepalive_ms(void);
@@ -143,6 +146,8 @@ static void disconnect_ipad(const char *why)
     st.want_w = st.want_h = 0;
     st.clock_only = FALSE;
     tray_update(FALSE, st.fps60);
+    touchscreen_close();
+    memset(st.fake_touch_down, 0, sizeof st.fake_touch_down);
     screen_destroy();
     g_idle_add(on_usb_change, NULL); /* reconnect if the iPad is still plugged in (app restarted) */
 }
@@ -207,6 +212,17 @@ static gboolean on_ipad_readable(gint fd, GIOCondition cond, gpointer data)
             memcpy(&dx, st.inbuf + 5, 2);
             memcpy(&dy, st.inbuf + 7, 2);
             touch_scroll((gint16)ntohs((guint16)dx), (gint16)ntohs((guint16)dy));
+        } else if (type == IPM_MSG_TOUCH && len >= 1 && len >= 1 + st.inbuf[5] * 6u) {
+            IpmTouch t[10];
+            int n = MIN(st.inbuf[5], 10);
+            for (int i = 0; i < n; i++) {
+                const guint8 *p = st.inbuf + 6 + i * 6;
+                t[i].slot = p[0];
+                t[i].down = p[1];
+                t[i].x = (p[2] << 8) | p[3];
+                t[i].y = (p[4] << 8) | p[5];
+            }
+            touch_fingers(t, n);
         } else if (type == IPM_MSG_KEYFRAME) {
             VLOG("iPad asked for a keyframe");
             request_keyframe();
@@ -245,6 +261,10 @@ static gboolean try_connect_ipad(gpointer data)
     g_mutex_unlock(&st.lock);
     st.fd_watch = g_unix_fd_add(fd, G_IO_IN | G_IO_HUP | G_IO_ERR, on_ipad_readable, NULL);
     LOG("iPad connected over USB");
+    if (touchscreen_open())
+        LOG("touchscreen ready (KDE: System Settings -> Touchscreen)");
+    else
+        LOG("can't create a touchscreen (no access to /dev/uinput): using KWin's fake input for touch");
     request_keyframe();
     st.connect_timer = 0;
     return G_SOURCE_REMOVE;
@@ -317,6 +337,41 @@ static void touch_scroll(int dx, int dy)
         org_kde_kwin_fake_input_axis(st.fake_input, 0, wl_fixed_from_double(dy * 1.5));
     if (dx)
         org_kde_kwin_fake_input_axis(st.fake_input, 1, wl_fixed_from_double(dx * 1.5));
+    wl_display_flush(st.display);
+}
+
+/* Touchscreen mode: a real virtual touchscreen if we can make one, otherwise KWin's fake input touch events. */
+static void touch_fingers(const IpmTouch *t, int n)
+{
+    if (touchscreen_active()) {
+        touchscreen_update(t, n);
+        return;
+    }
+    if (!st.fake_input || !st.stream)
+        return;
+    if (st.out_w <= 0)
+        refresh_rect();
+    if (st.out_w <= 0)
+        return;
+    gboolean down[10] = {FALSE};
+    for (int i = 0; i < n; i++) {
+        int s = t[i].slot;
+        if (s < 0 || s >= 10 || !t[i].down)
+            continue;
+        down[s] = TRUE;
+        wl_fixed_t x = wl_fixed_from_double(st.out_x + t[i].x / 65535.0 * (st.out_w - 1));
+        wl_fixed_t y = wl_fixed_from_double(st.out_y + t[i].y / 65535.0 * (st.out_h - 1));
+        if (st.fake_touch_down[s])
+            org_kde_kwin_fake_input_touch_motion(st.fake_input, s, x, y);
+        else
+            org_kde_kwin_fake_input_touch_down(st.fake_input, s, x, y);
+    }
+    for (int s = 0; s < 10; s++) {
+        if (st.fake_touch_down[s] && !down[s])
+            org_kde_kwin_fake_input_touch_up(st.fake_input, s);
+        st.fake_touch_down[s] = down[s];
+    }
+    org_kde_kwin_fake_input_touch_frame(st.fake_input);
     wl_display_flush(st.display);
 }
 
@@ -501,6 +556,9 @@ static void stream_created(void *data, struct zkde_screencast_stream_unstable_v1
     (void)s;
     st.node = node;
     LOG("virtual screen %dx%d ready (PipeWire node %u)", st.width, st.height, node);
+    gchar *out = g_strconcat("Virtual-", screen_name(), NULL);
+    touchscreen_map(out);   // the touchscreen follows the screen (its name changes with rotation)
+    g_free(out);
     st.place_tries = 0;
     if (!st.place_timer)
         st.place_timer = g_timeout_add(300, place_now, NULL);

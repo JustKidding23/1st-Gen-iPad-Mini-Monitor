@@ -278,9 +278,12 @@ typedef NS_ENUM(NSInteger, TouchState) { TouchIdle, TouchPending, TouchDragging,
 
 @interface TouchPad : UIView
 @property(nonatomic, copy) void (^send)(uint8_t type, NSData *payload);
+@property(nonatomic) BOOL touchscreen;   // YES: send every finger (the PC has a real touchscreen); NO: mouse
 @end
 
 @implementation TouchPad {
+    NSMutableDictionary<NSValue *, NSNumber *> *_slots;   // finger -> 0..9 (touchscreen mode)
+    BOOL _blocked;                                        // three fingers: ignore until all are lifted
     TouchState _state;
     CGPoint _start, _scrollLast;
     CGFloat _scrollRestX, _scrollRestY;
@@ -344,7 +347,57 @@ static CGPoint centroid(NSSet<UITouch *> *touches, UIView *v) {
     _state = TouchIdle;
 }
 
+#pragma mark Touchscreen mode
+
+// Sends every finger on the screen now (IPM_MSG_TOUCH); a finger missing from the list has been lifted.
+- (void)sendFingers:(UIEvent *)event {
+    if (!_slots) _slots = [NSMutableDictionary dictionary];
+    NSSet *down = [self down:event];
+    if (down.count >= 3) _blocked = YES;   // the settings gesture: lift everything on the PC
+    if (_blocked) {
+        [_slots removeAllObjects];
+        uint8_t none = 0;
+        self.send(IPM_MSG_TOUCH, [NSData dataWithBytes:&none length:1]);
+        if (down.count == 0) _blocked = NO;
+        return;
+    }
+    for (NSValue *k in _slots.allKeys) {   // forget lifted fingers
+        BOOL still = NO;
+        for (UITouch *t in down)
+            if ([k isEqual:[NSValue valueWithNonretainedObject:t]]) still = YES;
+        if (!still) [_slots removeObjectForKey:k];
+    }
+    NSMutableData *msg = [NSMutableData dataWithLength:1];
+    CGSize s = self.bounds.size;
+    uint8_t n = 0;
+    for (UITouch *t in down) {
+        NSValue *k = [NSValue valueWithNonretainedObject:t];
+        if (!_slots[k]) {
+            for (int slot = 0; slot < 10; slot++)
+                if (![_slots.allValues containsObject:@(slot)]) {
+                    _slots[k] = @(slot);
+                    break;
+                }
+        }
+        if (!_slots[k]) continue;   // more than ten fingers
+        CGPoint p = [t locationInView:self];
+        uint16_t x = (uint16_t)(MAX(0, MIN(1, p.x / s.width)) * 65535);
+        uint16_t y = (uint16_t)(MAX(0, MIN(1, p.y / s.height)) * 65535);
+        uint8_t rec[6] = {(uint8_t)_slots[k].intValue, 1, x >> 8, x & 255, y >> 8, y & 255};
+        [msg appendBytes:rec length:6];
+        n++;
+    }
+    ((uint8_t *)msg.mutableBytes)[0] = n;
+    self.send(IPM_MSG_TOUCH, msg);
+}
+
+#pragma mark Touch events
+
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    if (self.touchscreen) {
+        [self sendFingers:event];
+        return;
+    }
     NSSet *down = [self down:event];
     if (down.count >= 3) {               // the settings gesture
         [self reset];
@@ -372,6 +425,10 @@ static CGPoint centroid(NSSet<UITouch *> *touches, UIView *v) {
 }
 
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    if (self.touchscreen) {
+        [self sendFingers:event];
+        return;
+    }
     NSSet *down = [self down:event];
     if (_state == TouchScrolling && down.count >= 2) {
         CGPoint c = centroid(down, self);
@@ -390,6 +447,10 @@ static CGPoint centroid(NSSet<UITouch *> *touches, UIView *v) {
 }
 
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    if (self.touchscreen) {
+        [self sendFingers:event];
+        return;
+    }
     if ([self down:event].count > 0) return;   // wait for the last finger
     if (_state == TouchPending) {
         [self stopHold];
@@ -401,6 +462,12 @@ static CGPoint centroid(NSSet<UITouch *> *touches, UIView *v) {
 }
 
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    if (self.touchscreen) {
+        [_slots removeAllObjects];
+        uint8_t none = 0;
+        self.send(IPM_MSG_TOUCH, [NSData dataWithBytes:&none length:1]);
+        return;
+    }
     [self reset];
 }
 @end
@@ -488,6 +555,7 @@ static NSString *const kHoursKey = @"hours";        // 12 (default) or 24
 static NSString *const kClockTypeKey = @"clockType"; // 0 analogue (default), 1 digital
 static NSString *const kClockOnlyKey = @"clockOnly"; // YES: the PC gets no screen, the clock stays up
 static NSString *const kFps60Key = @"fps60";         // YES: the PC sends a steady 60 frames a second
+static NSString *const kTouchModeKey = @"touchMode"; // 0 touchscreen (default), 1 like a mouse
 
 static BOOL clockOnly(void) { return [NSUserDefaults.standardUserDefaults boolForKey:kClockOnlyKey]; }
 
@@ -630,6 +698,7 @@ static NSInteger hoursSetting(void) {
     BOOL picture = _streaming && !clockOnly();
     _video.hidden = !picture;
     _touch.hidden = !picture;
+    _touch.touchscreen = setting(kTouchModeKey, 0) == 0;
     _scene.hidden = picture || !_scene.clock.themeID;
     _waiting.hidden = kLite || picture || _scene.clock.themeID != nil;
     [_scene setRunning:!_scene.hidden && !_menu];
@@ -711,6 +780,11 @@ static NSInteger hoursSetting(void) {
                      changed:^(NSInteger i) {
                 [d setBool:i == 1 forKey:kFps60Key];
                 [me sendHello];
+            }],
+            [MenuItem picker:@"Touch" values:@[@"Touchscreen", @"Like a mouse"] index:setting(kTouchModeKey, 0)
+                     changed:^(NSInteger i) {
+                [d setInteger:i forKey:kTouchModeKey];
+                [me updateScreen];
             }],
             [MenuItem button:@"Close app" action:^{ [me closeApp]; }],
         ]],
@@ -879,6 +953,13 @@ static NSInteger hoursSetting(void) {
         }],
         [MenuItem note:@"On: the PC sends 60 frames a second all the time. Off: only when something changes, "
                         "which uses less of the PC. Also in the iPad Monitor tray icon on the PC."],
+        [MenuItem picker:@"Touch" values:@[@"Touchscreen", @"Like a mouse"] index:setting(kTouchModeKey, 0)
+             changed:^(NSInteger i) {
+        [d setInteger:i forKey:kTouchModeKey];
+        [me updateScreen];
+    }],
+        [MenuItem note:@"Touchscreen: the PC sees a real touchscreen (KDE: System Settings, Touchscreen). Like a "
+                        "mouse: tap clicks, drag drags, hold right-clicks, two fingers scroll."],
         [MenuItem button:@"Close app" action:^{ [me closeApp]; }],
         [MenuItem note:@"Closes the app so you can use the iPad. It comes back after a restart or when you "
                         "open Monitor again."],

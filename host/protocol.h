@@ -27,6 +27,8 @@ enum {
     IPM_MSG_BUTTON = 18,   /* u8 button (1 left, 3 right), u8 pressed (1) or released (0) */
     IPM_MSG_SCROLL = 19,   /* i16 dx, i16 dy: scroll, in tenths of a mouse-wheel notch (dy > 0 scrolls down) */
     IPM_MSG_KEYFRAME = 20, /* no payload: the decoder lost sync, send an IDR */
+    IPM_MSG_TOUCH = 21,    /* u8 n, then n x (u8 finger 0-9, u8 down, u16 x, u16 y): every finger on the screen now
+                              (touchscreen mode; a finger missing from the list was lifted) */
 };
 
 enum {

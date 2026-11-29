@@ -6,8 +6,8 @@ LDLIBS = $(shell pkg-config --libs $(PKGS))
 PROTO = protocol/zkde-screencast-unstable-v1.xml
 FAKE = protocol/fake-input.xml
 
-ipad-monitor-host: ipad-monitor-host.c placement.c placement.h tray.c tray.h zkde-screencast-unstable-v1-protocol.c zkde-screencast-unstable-v1-client-protocol.h fake-input-protocol.c fake-input-client-protocol.h protocol.h
-	$(CC) $(CFLAGS) -o $@ ipad-monitor-host.c placement.c tray.c zkde-screencast-unstable-v1-protocol.c fake-input-protocol.c $(LDLIBS)
+ipad-monitor-host: ipad-monitor-host.c placement.c placement.h tray.c tray.h touchscreen.c touchscreen.h zkde-screencast-unstable-v1-protocol.c zkde-screencast-unstable-v1-client-protocol.h fake-input-protocol.c fake-input-client-protocol.h protocol.h
+	$(CC) $(CFLAGS) -o $@ ipad-monitor-host.c placement.c tray.c touchscreen.c zkde-screencast-unstable-v1-protocol.c fake-input-protocol.c $(LDLIBS)
 
 zkde-screencast-unstable-v1-client-protocol.h: $(PROTO)
 	wayland-scanner client-header $< $@
