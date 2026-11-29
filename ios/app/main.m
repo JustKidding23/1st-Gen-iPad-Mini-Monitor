@@ -295,8 +295,8 @@ static BOOL writeAll(int fd, const void *buf, size_t len) {
 - (BOOL)prefersStatusBarHidden { return YES; }
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskAll; }
 
-- (void)sendHello {
-    CGSize s = self.view.bounds.size;
+// Tells the PC the screen size as the iPad is held now; the PC rebuilds its screen to match.
+- (void)sendHelloWithSize:(CGSize)s {
     CGFloat k = UIScreen.mainScreen.scale;
     uint32_t p[2] = {htonl((uint32_t)(s.width * k)), htonl((uint32_t)(s.height * k))};
     [_link sendType:IPM_MSG_HELLO payload:[NSData dataWithBytes:p length:sizeof p]];
@@ -304,7 +304,13 @@ static BOOL writeAll(int fd, const void *buf, size_t len) {
 
 - (void)linkConnected {
     [_feeder reset];
-    [self sendHello];
+    [self sendHelloWithSize:self.view.bounds.size];
+}
+
+- (void)viewWillTransitionToSize:(CGSize)size
+       withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator {
+    [super viewWillTransitionToSize:size withTransitionCoordinator:coordinator];
+    [self sendHelloWithSize:size];
 }
 
 - (void)linkDisconnected {

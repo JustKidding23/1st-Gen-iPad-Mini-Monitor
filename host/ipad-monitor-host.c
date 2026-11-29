@@ -5,6 +5,9 @@
  *   encode   : GStreamer pipewiresrc -> VA-API H.264 (x264 if no VA-API encoder works)
  *   transport: usbmuxd -> TCP IPM_PORT on the iPad (see protocol.h)
  *
+ * The screen exists only while the iPad is connected, and takes the size the iPad reports, so turning
+ * the iPad rebuilds it in the new shape. Unplugging the iPad removes it, like unplugging a monitor.
+ *
  * KWin only lets clients use the screencast protocol if their .desktop file lists it in
  * X-KDE-Wayland-Interfaces (see ipad-monitor-host.desktop.in).
  */
@@ -29,11 +32,10 @@
 #include "zkde-screencast-unstable-v1-client-protocol.h"
 
 static struct {
-    int width, height;
     const char *encoder; /* NULL = pick one */
     int bitrate;         /* kbps */
     gboolean verbose;
-} opt = {1024, 768, NULL, 12000, FALSE};
+} opt = {NULL, 20000, FALSE};
 
 static struct {
     struct wl_display *display;
@@ -41,6 +43,9 @@ static struct {
     uint32_t screencast_version;
     struct zkde_screencast_stream_unstable_v1 *stream;
     uint32_t node;
+    int width, height;      /* of the screen that exists now (0 = none) */
+    int want_w, want_h;     /* what the iPad last asked for */
+    guint retry;            /* timer that rebuilds the screen after an error */
     GMainLoop *loop;
     GstElement *pipeline, *encoder;
 
@@ -94,6 +99,10 @@ static void request_keyframe(void)
     }
 }
 
+static void screen_destroy(void);
+static void screen_set_size(int w, int h);
+static void screen_retry_later(void);
+
 static void disconnect_ipad(const char *why)
 {
     g_mutex_lock(&st.lock);
@@ -109,6 +118,8 @@ static void disconnect_ipad(const char *why)
         st.fd_watch = 0;
     }
     st.inlen = 0;
+    st.want_w = st.want_h = 0;
+    screen_destroy();
 }
 
 static gboolean on_ipad_readable(gint fd, GIOCondition cond, gpointer data)
@@ -142,7 +153,11 @@ static gboolean on_ipad_readable(gint fd, GIOCondition cond, gpointer data)
             guint32 w, h;
             memcpy(&w, st.inbuf + 5, 4);
             memcpy(&h, st.inbuf + 9, 4);
-            LOG("iPad says hello: screen %ux%u", ntohl(w), ntohl(h));
+            w = ntohl(w);
+            h = ntohl(h);
+            LOG("iPad screen is %ux%u", w, h);
+            if (w >= 16 && h >= 16 && w <= 4096 && h <= 4096)
+                screen_set_size((int)w, (int)h);
         } else if (type == IPM_MSG_KEYFRAME) {
             VLOG("iPad asked for a keyframe");
             request_keyframe();
@@ -198,7 +213,7 @@ static GstFlowReturn on_sample(GstAppSink *sink, gpointer data)
         g_mutex_lock(&st.lock);
         st.encoded++;
         if (st.fd >= 0 && !st.configured && key) {
-            guint32 cfg[2] = {htonl((guint32)opt.width), htonl((guint32)opt.height)};
+            guint32 cfg[2] = {htonl((guint32)st.width), htonl((guint32)st.height)};
             st.configured = send_msg_locked(IPM_MSG_CONFIG, cfg, sizeof cfg);
         }
         if (st.fd >= 0 && st.configured) {
@@ -241,7 +256,8 @@ static gboolean on_bus(GstBus *bus, GstMessage *msg, gpointer data)
         LOG("video error: %s (%s)", err->message, dbg ? dbg : "");
         g_clear_error(&err);
         g_free(dbg);
-        g_main_loop_quit(st.loop);
+        screen_destroy();
+        screen_retry_later();
     }
     return G_SOURCE_CONTINUE;
 }
@@ -250,7 +266,7 @@ static gboolean on_bus(GstBus *bus, GstMessage *msg, gpointer data)
 static gchar *encoder_args(const char *name)
 {
     if (strcmp(name, "vah264lpenc") == 0) /* Intel low-power: constant quality only */
-        return g_strdup("rate-control=cqp qpi=24 qpp=26 b-frames=0 ref-frames=1 key-int-max=300 target-usage=7");
+        return g_strdup("rate-control=cqp qpi=20 qpp=22 b-frames=0 ref-frames=1 key-int-max=300 target-usage=7");
     if (g_str_has_prefix(name, "vah264"))
         return g_strdup_printf("rate-control=cbr bitrate=%d b-frames=0 ref-frames=1 key-int-max=300 target-usage=7",
                                opt.bitrate);
@@ -322,7 +338,8 @@ static void stream_closed(void *data, struct zkde_screencast_stream_unstable_v1 
     (void)data;
     (void)s;
     LOG("KWin closed the virtual screen");
-    g_main_loop_quit(st.loop);
+    screen_destroy();
+    screen_retry_later();
 }
 
 static void stream_created(void *data, struct zkde_screencast_stream_unstable_v1 *s, uint32_t node)
@@ -330,10 +347,11 @@ static void stream_created(void *data, struct zkde_screencast_stream_unstable_v1
     (void)data;
     (void)s;
     st.node = node;
-    LOG("virtual screen %dx%d ready (PipeWire node %u)", opt.width, opt.height, node);
+    LOG("virtual screen %dx%d ready (PipeWire node %u)", st.width, st.height, node);
     if (!start_pipeline()) {
         LOG("no H.264 encoder worked");
-        g_main_loop_quit(st.loop);
+        screen_destroy();
+        screen_retry_later();
     }
 }
 
@@ -342,7 +360,8 @@ static void stream_failed(void *data, struct zkde_screencast_stream_unstable_v1 
     (void)data;
     (void)s;
     LOG("KWin could not make the virtual screen: %s", error);
-    g_main_loop_quit(st.loop);
+    screen_destroy();
+    screen_retry_later();
 }
 
 static void stream_serial(void *data, struct zkde_screencast_stream_unstable_v1 *s, uint32_t hi, uint32_t lo)
@@ -371,6 +390,67 @@ static void registry_remove(void *data, struct wl_registry *reg, uint32_t name)
 
 static const struct wl_registry_listener registry_listener = {registry_global, registry_remove};
 
+static void screen_destroy(void)
+{
+    if (st.pipeline) {
+        gst_element_set_state(st.pipeline, GST_STATE_NULL);
+        gst_object_unref(st.pipeline);
+        st.pipeline = NULL;
+    }
+    if (st.encoder) {
+        gst_object_unref(st.encoder);
+        st.encoder = NULL;
+    }
+    if (st.stream) {
+        zkde_screencast_stream_unstable_v1_close(st.stream);
+        wl_display_flush(st.display);
+        st.stream = NULL;
+        LOG("virtual screen removed");
+    }
+    st.node = 0;
+    st.width = st.height = 0;
+    g_mutex_lock(&st.lock);
+    st.configured = FALSE;
+    g_mutex_unlock(&st.lock);
+}
+
+static void screen_set_size(int w, int h)
+{
+    st.want_w = w;
+    st.want_h = h;
+    if (st.stream && st.width == w && st.height == h) {
+        request_keyframe();
+        return;
+    }
+    screen_destroy();
+    st.width = w;
+    st.height = h;
+    wl_fixed_t scale = wl_fixed_from_double(1.0);
+    const uint32_t pointer = ZKDE_SCREENCAST_UNSTABLE_V1_POINTER_EMBEDDED;
+    if (st.screencast_version >= 4)
+        st.stream = zkde_screencast_unstable_v1_stream_virtual_output_with_description(
+            st.screencast, "iPad", "iPad mini", w, h, scale, pointer);
+    else
+        st.stream = zkde_screencast_unstable_v1_stream_virtual_output(st.screencast, "iPad", w, h, scale, pointer);
+    zkde_screencast_stream_unstable_v1_add_listener(st.stream, &stream_listener, NULL);
+    wl_display_flush(st.display);
+}
+
+static gboolean screen_retry(gpointer data)
+{
+    (void)data;
+    st.retry = 0;
+    if (st.fd >= 0 && st.want_w && !st.stream)
+        screen_set_size(st.want_w, st.want_h);
+    return G_SOURCE_REMOVE;
+}
+
+static void screen_retry_later(void)
+{
+    if (!st.retry)
+        st.retry = g_timeout_add_seconds(2, screen_retry, NULL);
+}
+
 static gboolean on_wayland(gint fd, GIOCondition cond, gpointer data)
 {
     (void)fd;
@@ -394,10 +474,8 @@ static gboolean on_signal(gpointer data)
 int main(int argc, char **argv)
 {
     GOptionEntry entries[] = {
-        {"width", 0, 0, G_OPTION_ARG_INT, &opt.width, "Screen width in pixels (default 1024)", "W"},
-        {"height", 0, 0, G_OPTION_ARG_INT, &opt.height, "Screen height in pixels (default 768)", "H"},
         {"encoder", 0, 0, G_OPTION_ARG_STRING, &opt.encoder, "GStreamer H.264 encoder to use", "NAME"},
-        {"bitrate", 0, 0, G_OPTION_ARG_INT, &opt.bitrate, "Bitrate in kbit/s (default 12000)", "KBPS"},
+        {"bitrate", 0, 0, G_OPTION_ARG_INT, &opt.bitrate, "Bitrate in kbit/s (default 20000)", "KBPS"},
         {"verbose", 'v', 0, G_OPTION_ARG_NONE, &opt.verbose, "Log more", NULL},
         {NULL},
     };
@@ -424,17 +502,7 @@ int main(int argc, char **argv)
         LOG("KWin did not offer its screencast protocol. Is the .desktop file installed with the right Exec path?");
         return 1;
     }
-
-    wl_fixed_t scale = wl_fixed_from_double(1.0);
-    const uint32_t pointer = ZKDE_SCREENCAST_UNSTABLE_V1_POINTER_EMBEDDED;
-    if (st.screencast_version >= 4)
-        st.stream = zkde_screencast_unstable_v1_stream_virtual_output_with_description(
-            st.screencast, "iPad", "iPad mini", opt.width, opt.height, scale, pointer);
-    else
-        st.stream = zkde_screencast_unstable_v1_stream_virtual_output(st.screencast, "iPad", opt.width, opt.height,
-                                                                      scale, pointer);
-    zkde_screencast_stream_unstable_v1_add_listener(st.stream, &stream_listener, NULL);
-    wl_display_flush(st.display);
+    LOG("waiting for the iPad");
 
     st.loop = g_main_loop_new(NULL, FALSE);
     g_unix_fd_add(wl_display_get_fd(st.display), G_IO_IN | G_IO_HUP | G_IO_ERR, on_wayland, NULL);
@@ -445,12 +513,6 @@ int main(int argc, char **argv)
     g_main_loop_run(st.loop);
 
     disconnect_ipad("exiting");
-    if (st.pipeline) {
-        gst_element_set_state(st.pipeline, GST_STATE_NULL);
-        gst_object_unref(st.pipeline);
-    }
-    if (st.stream)
-        zkde_screencast_stream_unstable_v1_close(st.stream);
     wl_display_flush(st.display);
     wl_display_disconnect(st.display);
     return 0;
