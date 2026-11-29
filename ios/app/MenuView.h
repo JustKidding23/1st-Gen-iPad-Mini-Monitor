@@ -17,6 +17,7 @@
 
 @interface MenuTab : NSObject
 + (instancetype)tab:(NSString *)icon title:(NSString *)title items:(NSArray<MenuItem *> *)items;
+@property(nonatomic, readonly) NSArray<MenuItem *> *items;
 @end
 
 @interface MenuView : UIView

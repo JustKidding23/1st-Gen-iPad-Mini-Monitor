@@ -289,6 +289,8 @@ static RotationMode rotationMode(void) {
 #pragma mark - Screen
 
 @interface RootController : UIViewController <LinkDelegate>
+- (void)applyBrightness;
+- (void)restoreNormalBrightness;
 @end
 
 @implementation RootController {
@@ -301,6 +303,9 @@ static RotationMode rotationMode(void) {
     BOOL _streaming;  // the PC is sending a picture
     MenuView *_menu;
     SceneView *_previewScene; // the live preview inside the menu
+    UIView *_blackout;        // covers everything on battery when "Dim on battery" is Black
+    CGFloat _normalBrightness; // the iPad's own brightness when the app started (used for the PC picture)
+    NSTimer *_brightnessTimer;
 }
 
 static NSString *const kThemeKey = @"theme";
@@ -309,6 +314,30 @@ static NSString *const kClockTypeKey = @"clockType"; // 0 analogue (default), 1 
 static NSString *const kClockOnlyKey = @"clockOnly"; // YES: the PC gets no screen, the clock stays up
 
 static BOOL clockOnly(void) { return [NSUserDefaults.standardUserDefaults boolForKey:kClockOnlyKey]; }
+
+// Brightness settings for the clock screen.
+static NSString *const kBrightnessKey = @"brightness";   // 0 low, 1 medium, 2 high (default), 3 max
+static NSString *const kBatteryDimKey = @"batteryDim";   // 0 off, 1 dim (default), 2 black
+static NSString *const kNightKey = @"night";             // night dimming on/off (default off)
+static NSString *const kNightStartKey = @"nightStart";   // hour, default 22
+static NSString *const kNightEndKey = @"nightEnd";       // hour, default 7
+
+static NSInteger setting(NSString *key, NSInteger fallback) {
+    id v = [NSUserDefaults.standardUserDefaults objectForKey:key];
+    return v ? [v integerValue] : fallback;
+}
+
+static BOOL isNight(void) {
+    if (!setting(kNightKey, 0)) return NO;
+    NSInteger h = [NSCalendar.currentCalendar component:NSCalendarUnitHour fromDate:[NSDate date]];
+    NSInteger a = setting(kNightStartKey, 22), b = setting(kNightEndKey, 7);
+    return a == b ? NO : a < b ? (h >= a && h < b) : (h >= a || h < b);
+}
+
+static NSString *hourName(NSInteger h, BOOL twentyFour) {
+    if (twentyFour) return [NSString stringWithFormat:@"%02ld:00", (long)h];
+    return [NSString stringWithFormat:@"%ld %@", (long)(h % 12 ?: 12), h < 12 ? @"AM" : @"PM"];
+}
 static NSInteger hoursSetting(void) {
     return [NSUserDefaults.standardUserDefaults integerForKey:kHoursKey] == 24 ? 24 : 12;
 }
@@ -340,6 +369,16 @@ static NSInteger hoursSetting(void) {
     [root addSubview:_scene];
     self.view = root;
     [self loadSelectedTheme];
+    // the iPad's normal brightness, remembered across launches so a dimmed screen is never mistaken for it
+    id savedNormal = [NSUserDefaults.standardUserDefaults objectForKey:@"normalBrightness"];
+    _normalBrightness = savedNormal ? [savedNormal doubleValue] : UIScreen.mainScreen.brightness;
+    if (!savedNormal) [NSUserDefaults.standardUserDefaults setDouble:_normalBrightness forKey:@"normalBrightness"];
+    UIDevice.currentDevice.batteryMonitoringEnabled = YES;
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(applyBrightness)
+                                               name:UIDeviceBatteryStateDidChangeNotification object:nil];
+    // re-check now and then, for night dimming starting and ending
+    _brightnessTimer = [NSTimer scheduledTimerWithTimeInterval:30 target:self selector:@selector(applyBrightness)
+                                                      userInfo:nil repeats:YES];
     _feeder = [[H264Feeder alloc] initWithLayer:_video.displayLayer];
     _link = [Link new];
     _link.delegate = self;
@@ -392,6 +431,39 @@ static NSInteger hoursSetting(void) {
     _scene.hidden = picture || !_scene.clock.themeID;
     _waiting.hidden = picture || _scene.clock.themeID != nil;
     [_scene setRunning:!_scene.hidden && !_menu];
+    [self applyBrightness];
+}
+
+// The PC picture keeps the iPad's own brightness. The clock screen uses the Brightness setting, dimmed at night
+// and when the iPad is on battery (or blacked out, if chosen). With the menu open everything is at normal brightness.
+- (void)applyBrightness {
+    BOOL picture = _streaming && !clockOnly();
+    UIDeviceBatteryState battery = UIDevice.currentDevice.batteryState;
+    BOOL onBattery = battery == UIDeviceBatteryStateUnplugged;
+    CGFloat level = _normalBrightness;
+    BOOL black = NO;
+    if (!picture && !_menu) {
+        level = [@[@0.2, @0.45, @0.72, @1.0][MIN(MAX(setting(kBrightnessKey, 2), 0), 3)] doubleValue];
+        if (isNight()) level = MIN(level, 0.08);
+        NSInteger dim = setting(kBatteryDimKey, 1);
+        if (onBattery && dim == 1) level = MIN(level, 0.05);
+        if (onBattery && dim == 2) {
+            level = 0;
+            black = YES;
+        }
+    }
+    if (fabs(UIScreen.mainScreen.brightness - level) > 0.01) UIScreen.mainScreen.brightness = level;
+    if (black && !_blackout) {
+        _blackout = [[UIView alloc] initWithFrame:self.view.bounds];
+        _blackout.backgroundColor = UIColor.blackColor;
+        _blackout.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        _blackout.userInteractionEnabled = NO;
+        [self.view insertSubview:_blackout belowSubview:_menu ?: self.view.subviews.lastObject];
+        [self.view bringSubviewToFront:_blackout];
+    } else if (!black && _blackout) {
+        [_blackout removeFromSuperview];
+        _blackout = nil;
+    }
 }
 
 #pragma mark Settings menu (hold three fingers for one second)
@@ -408,6 +480,8 @@ static NSInteger hoursSetting(void) {
     [_previewScene reload];
     if (rebuild) [_menu reloadTabs:[self menuTabs]];
 }
+
+- (void)reloadMenu { [_menu reloadTabs:[self menuTabs]]; }
 
 - (NSArray<MenuTab *> *)menuTabs {
     __weak RootController *me = self;
@@ -514,8 +588,42 @@ static NSInteger hoursSetting(void) {
             st[@"sway"] = @(i == 1);
             [me sceneChanged:st rebuild:NO];
         }],
-        [MenuItem note:@"Coming next: brightness, dim on battery and night dimming."],
     ]];
+    NSMutableArray *screenItems = [screen.items mutableCopy];
+    [screenItems insertObject:[MenuItem picker:@"Brightness" values:@[@"Low", @"Medium", @"High", @"Max"]
+                                         index:setting(kBrightnessKey, 2) changed:^(NSInteger i) {
+        [d setInteger:i forKey:kBrightnessKey];
+        [me applyBrightness];
+    }] atIndex:1];
+    [screenItems insertObject:[MenuItem picker:@"Dim on battery" values:@[@"Off", @"Dim", @"Black"]
+                                         index:setting(kBatteryDimKey, 1) changed:^(NSInteger i) {
+        [d setInteger:i forKey:kBatteryDimKey];
+        [me applyBrightness];
+    }] atIndex:2];
+    [screenItems insertObject:[MenuItem picker:@"Night dimming" values:@[@"Off", @"On"] index:setting(kNightKey, 0)
+                                       changed:^(NSInteger i) {
+        [d setBool:i == 1 forKey:kNightKey];
+        [me applyBrightness];
+        [me reloadMenu];
+    }] atIndex:3];
+    if (setting(kNightKey, 0)) {
+        NSMutableArray *hours = [NSMutableArray array];
+        for (NSInteger h = 0; h < 24; h++) [hours addObject:hourName(h, hoursSetting() == 24)];
+        [screenItems insertObject:[MenuItem picker:@"Night starts" values:hours index:setting(kNightStartKey, 22)
+                                           changed:^(NSInteger i) {
+            [d setInteger:i forKey:kNightStartKey];
+            [me applyBrightness];
+        }] atIndex:4];
+        [screenItems insertObject:[MenuItem picker:@"Night ends" values:hours index:setting(kNightEndKey, 7)
+                                           changed:^(NSInteger i) {
+            [d setInteger:i forKey:kNightEndKey];
+            [me applyBrightness];
+        }] atIndex:5];
+    }
+    [screenItems addObject:[MenuItem note:@"Brightness is for the clock screen; the PC picture keeps the iPad's own "
+                                           "brightness. On battery means the iPad isn't charging, for example when "
+                                           "the PC's USB port turns off with the PC."]];
+    screen = [MenuTab tab:@"screen" title:@"Screen" items:screenItems];
     MenuTab *pc = [MenuTab tab:@"plug" title:@"PC" items:@[
         [MenuItem picker:@"Clock only" values:@[@"Off", @"On"] index:clockOnly() changed:^(NSInteger i) {
             [d setBool:i == 1 forKey:kClockOnlyKey];
@@ -547,6 +655,8 @@ static NSInteger hoursSetting(void) {
 
 - (void)menuClosed {
     [_previewScene setRunning:NO];
+    _menu = nil;
+    [self applyBrightness];
     _previewScene = nil;
     _menu = nil;
     [self updateScreen];
@@ -576,8 +686,16 @@ static NSInteger hoursSetting(void) {
     [self updateScreen];
 }
 
+- (void)restoreNormalBrightness {
+    UIScreen.mainScreen.brightness = _normalBrightness;
+    [_blackout removeFromSuperview];
+    _blackout = nil;
+}
+
 // Closes the app and tells the keeper to leave it closed until the iPad restarts.
 - (void)closeApp {
+    [self restoreNormalBrightness];
+    [NSUserDefaults.standardUserDefaults synchronize];
     writeState([NSString stringWithFormat:@"paused %ld", bootTime()]);
     exit(0);
 }
@@ -690,7 +808,14 @@ static NSInteger hoursSetting(void) {
 
 // Home was pressed (or another app opened): the keeper brings the monitor back.
 - (void)applicationDidEnterBackground:(UIApplication *)app { writeState(@"background"); }
-- (void)applicationDidBecomeActive:(UIApplication *)app { clearState(); }
+- (void)applicationDidBecomeActive:(UIApplication *)app {
+    clearState();
+    [(RootController *)self.window.rootViewController applyBrightness];
+}
+// Leaving the app (Home, another app): put the iPad's own brightness back.
+- (void)applicationWillResignActive:(UIApplication *)app {
+    [(RootController *)self.window.rootViewController restoreNormalBrightness];
+}
 @end
 
 int main(int argc, char *argv[]) {

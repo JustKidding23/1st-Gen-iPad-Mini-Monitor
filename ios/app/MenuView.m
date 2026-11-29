@@ -89,6 +89,7 @@ typedef NS_ENUM(NSInteger, MenuItemKind) { MenuItemPicker, MenuItemButton, MenuI
     NSString *_icon, *_title;
     NSArray<MenuItem *> *_items;
 }
+- (NSArray<MenuItem *> *)items { return _items; }
 + (instancetype)tab:(NSString *)icon title:(NSString *)title items:(NSArray *)items {
     MenuTab *t = [self new];
     t->_icon = icon;
