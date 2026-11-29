@@ -10,10 +10,13 @@ The aim: plug it in once, and it works like any other monitor from then on.
 ## Install on the PC (CachyOS / Arch, KDE Plasma on Wayland)
 One line: installs what it needs, downloads this project, builds it, adds it to KDE's Autostart and starts it:
 ```
-sudo pacman -S --needed git base-devel wayland gst-plugins-base-libs gst-plugin-va gst-plugin-pipewire gst-plugins-ugly json-glib libusbmuxd usbmuxd && git clone https://github.com/JustKidding23/1st-Gen-iPad-Mini-Monitor.git ~/1st-Gen-iPad-Mini-Monitor && ~/1st-Gen-iPad-Mini-Monitor/scripts/install-pc.sh && setsid -f ~/.local/bin/ipad-monitor-host
+sudo pacman -S --needed git base-devel wayland gst-plugins-base-libs gst-plugin-va gst-plugin-pipewire gst-plugins-ugly json-glib libusbmuxd usbmuxd && git clone https://github.com/JustKidding23/1st-Gen-iPad-Mini-Monitor.git ~/1st-Gen-iPad-Mini-Monitor && ~/1st-Gen-iPad-Mini-Monitor/scripts/install-pc.sh && sudo ~/1st-Gen-iPad-Mini-Monitor/scripts/install-resume-fix.sh && setsid -f ~/.local/bin/ipad-monitor-host
 ```
 Then plug in the iPad (if it asks, tap Trust). Switch it off for a while in System Settings -> Autostart.
 To update later: `cd ~/1st-Gen-iPad-Mini-Monitor && git pull && scripts/install-pc.sh`.
+
+`install-resume-fix.sh` (the `sudo` step) adds a small after-sleep hook that restarts usbmuxd when the PC wakes:
+otherwise usbmuxd often loses track of the iPad after sleep and it stays disconnected until it's unplugged.
 
 The iPad side needs a jailbroken first-generation iPad mini on iOS 9.3.5 with OpenSSH; see `scripts/install-ipad.sh`.
 
@@ -29,7 +32,7 @@ backlight turned down. Touch, rotation, the 60 fps switch and the settings menu 
 One line for a new PC: everything from the PC install above, plus Monitor Lite built and copied to the iPad over
 USB (needs the iPad jailbroken with OpenSSH; it asks for the iPad's root password once):
 ```
-sudo pacman -S --needed git base-devel clang openssh curl wayland gst-plugins-base-libs gst-plugin-va gst-plugin-pipewire gst-plugins-ugly json-glib libusbmuxd usbmuxd && git clone https://github.com/JustKidding23/1st-Gen-iPad-Mini-Monitor.git ~/1st-Gen-iPad-Mini-Monitor && cd ~/1st-Gen-iPad-Mini-Monitor && scripts/install-pc.sh && scripts/fetch-toolchain.sh && scripts/build-ios.sh --lite && scripts/ipad-usb.sh scripts/install-ipad.sh && setsid -f ~/.local/bin/ipad-monitor-host
+sudo pacman -S --needed git base-devel clang openssh curl wayland gst-plugins-base-libs gst-plugin-va gst-plugin-pipewire gst-plugins-ugly json-glib libusbmuxd usbmuxd && git clone https://github.com/JustKidding23/1st-Gen-iPad-Mini-Monitor.git ~/1st-Gen-iPad-Mini-Monitor && cd ~/1st-Gen-iPad-Mini-Monitor && scripts/install-pc.sh && scripts/fetch-toolchain.sh && scripts/build-ios.sh --lite && scripts/ipad-usb.sh scripts/install-ipad.sh && sudo scripts/install-resume-fix.sh && setsid -f ~/.local/bin/ipad-monitor-host
 ```
 Already set up? From `~/1st-Gen-iPad-Mini-Monitor`: `scripts/build-ios.sh --lite && scripts/ipad-usb.sh scripts/install-ipad.sh`.
 To go back to the full app with the plant scene, the same without `--lite`.
