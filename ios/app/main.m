@@ -253,17 +253,21 @@ static BOOL writeAll(int fd, const void *buf, size_t len) {
 - (void)readFrom:(int)c {
     uint8_t hdr[IPM_HDR_LEN];
     while (readAll(c, hdr, sizeof hdr)) {
-        uint32_t len;
-        memcpy(&len, hdr + 1, 4);
-        len = ntohl(len);
-        if (len > IPM_MAX_PAYLOAD) return;
-        NSMutableData *body = [NSMutableData dataWithLength:len];
-        if (len && !readAll(c, body.mutableBytes, len)) return;
-        if (hdr[0] == IPM_MSG_VIDEO) {
-            dispatch_async(dispatch_get_main_queue(), ^{ [self.delegate linkVideo:body]; });
-        } else if (hdr[0] == IPM_MSG_SET_60FPS && len >= 1) {
-            BOOL on = ((const uint8_t *)body.bytes)[0] != 0;
-            dispatch_async(dispatch_get_main_queue(), ^{ [self.delegate linkSet60fps:on]; });
+        // This thread never returns to a run loop, so without a pool here every frame stays in memory until iOS
+        // kills the app (about 2 minutes at 20 Mbit/s).
+        @autoreleasepool {
+            uint32_t len;
+            memcpy(&len, hdr + 1, 4);
+            len = ntohl(len);
+            if (len > IPM_MAX_PAYLOAD) return;
+            NSMutableData *body = [NSMutableData dataWithLength:len];
+            if (len && !readAll(c, body.mutableBytes, len)) return;
+            if (hdr[0] == IPM_MSG_VIDEO) {
+                dispatch_async(dispatch_get_main_queue(), ^{ [self.delegate linkVideo:body]; });
+            } else if (hdr[0] == IPM_MSG_SET_60FPS && len >= 1) {
+                BOOL on = ((const uint8_t *)body.bytes)[0] != 0;
+                dispatch_async(dispatch_get_main_queue(), ^{ [self.delegate linkSet60fps:on]; });
+            }
         }
     }
 }
