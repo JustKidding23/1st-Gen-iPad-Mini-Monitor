@@ -1,0 +1,414 @@
+{
+  "plants": {
+    "monstera": {
+      "name": "Monstera",
+      "latin": "Monstera deliciosa",
+      "tip": "Bright indirect light. Water when the top few cm of soil are dry.",
+      "variegated": "Albo",
+      "images": {
+        "plain": {
+          "file": "plants/monstera.png",
+          "soil": [
+            27,
+            50
+          ]
+        },
+        "variegated": {
+          "file": "plants/monstera-variegated.png",
+          "soil": [
+            27,
+            50
+          ]
+        }
+      }
+    },
+    "pothos": {
+      "name": "Pothos",
+      "latin": "Epipremnum aureum",
+      "tip": "Low to bright indirect light. Water when the top half of the soil is dry.",
+      "variegated": "Marble Queen",
+      "images": {
+        "plain": {
+          "file": "plants/pothos.png",
+          "soil": [
+            24,
+            37
+          ]
+        },
+        "variegated": {
+          "file": "plants/pothos-variegated.png",
+          "soil": [
+            24,
+            37
+          ]
+        }
+      }
+    },
+    "snake-plant": {
+      "name": "Snake plant",
+      "latin": "Dracaena trifasciata",
+      "tip": "Thrives on neglect. Let the soil dry out completely between waterings.",
+      "variegated": "Laurentii",
+      "images": {
+        "plain": {
+          "file": "plants/snake-plant.png",
+          "soil": [
+            16,
+            45
+          ]
+        },
+        "variegated": {
+          "file": "plants/snake-plant-variegated.png",
+          "soil": [
+            16,
+            45
+          ]
+        }
+      }
+    },
+    "zz-plant": {
+      "name": "ZZ plant",
+      "latin": "Zamioculcas zamiifolia",
+      "tip": "Copes with low light. Water only when the soil is completely dry.",
+      "variegated": "Variegata",
+      "images": {
+        "plain": {
+          "file": "plants/zz-plant.png",
+          "soil": [
+            19,
+            40
+          ]
+        },
+        "variegated": {
+          "file": "plants/zz-plant-variegated.png",
+          "soil": [
+            19,
+            40
+          ]
+        }
+      }
+    },
+    "peace-lily": {
+      "name": "Peace lily",
+      "latin": "Spathiphyllum wallisii",
+      "tip": "Medium indirect light. Keep the soil lightly moist; it droops when thirsty.",
+      "variegated": "Domino",
+      "images": {
+        "plain": {
+          "file": "plants/peace-lily.png",
+          "soil": [
+            22,
+            46
+          ]
+        },
+        "variegated": {
+          "file": "plants/peace-lily-variegated.png",
+          "soil": [
+            22,
+            46
+          ]
+        }
+      }
+    },
+    "fiddle-leaf-fig": {
+      "name": "Fiddle-leaf fig",
+      "latin": "Ficus lyrata",
+      "tip": "Bright indirect light, no draughts. Water when the top 5 cm are dry.",
+      "variegated": "Variegata",
+      "images": {
+        "plain": {
+          "file": "plants/fiddle-leaf-fig.png",
+          "soil": [
+            13,
+            50
+          ]
+        },
+        "variegated": {
+          "file": "plants/fiddle-leaf-fig-variegated.png",
+          "soil": [
+            13,
+            50
+          ]
+        }
+      }
+    },
+    "boston-fern": {
+      "name": "Boston fern",
+      "latin": "Nephrolepis exaltata",
+      "tip": "Indirect light and humidity. Keep the soil evenly moist.",
+      "variegated": null,
+      "images": {
+        "plain": {
+          "file": "plants/boston-fern.png",
+          "soil": [
+            25,
+            26
+          ]
+        }
+      }
+    },
+    "echeveria": {
+      "name": "Echeveria",
+      "latin": "Echeveria elegans",
+      "tip": "Full sun and gritty soil. Water deeply, then let it dry out.",
+      "variegated": null,
+      "images": {
+        "plain": {
+          "file": "plants/echeveria.png",
+          "soil": [
+            15,
+            13
+          ]
+        }
+      }
+    },
+    "golden-barrel-cactus": {
+      "name": "Golden barrel cactus",
+      "latin": "Echinocactus grusonii",
+      "tip": "Full sun. Water sparingly; barely at all in winter.",
+      "variegated": null,
+      "images": {
+        "plain": {
+          "file": "plants/golden-barrel-cactus.png",
+          "soil": [
+            13,
+            24
+          ]
+        }
+      }
+    },
+    "moth-orchid": {
+      "name": "Moth orchid",
+      "latin": "Phalaenopsis",
+      "tip": "Bright indirect light. Soak the bark weekly, then let it drain.",
+      "variegated": null,
+      "images": {
+        "plain": {
+          "file": "plants/moth-orchid.png",
+          "soil": [
+            15,
+            36
+          ]
+        }
+      }
+    },
+    "heartleaf-philodendron": {
+      "name": "Heartleaf philodendron",
+      "latin": "Philodendron hederaceum",
+      "tip": "Low to medium indirect light. Water when the top few cm are dry.",
+      "variegated": "Brasil",
+      "images": {
+        "plain": {
+          "file": "plants/heartleaf-philodendron.png",
+          "soil": [
+            24,
+            38
+          ]
+        },
+        "variegated": {
+          "file": "plants/heartleaf-philodendron-variegated.png",
+          "soil": [
+            25,
+            38
+          ]
+        }
+      }
+    },
+    "spider-plant": {
+      "name": "Spider plant",
+      "latin": "Chlorophytum comosum",
+      "tip": "Bright indirect light. Water when the top of the soil is dry.",
+      "variegated": "Vittatum",
+      "images": {
+        "plain": {
+          "file": "plants/spider-plant.png",
+          "soil": [
+            22,
+            19
+          ]
+        },
+        "variegated": {
+          "file": "plants/spider-plant-variegated.png",
+          "soil": [
+            22,
+            19
+          ]
+        }
+      }
+    },
+    "rubber-plant": {
+      "name": "Rubber plant",
+      "latin": "Ficus elastica",
+      "tip": "Bright indirect light. Wipe the leaves; water when the top soil is dry.",
+      "variegated": "Tineke",
+      "images": {
+        "plain": {
+          "file": "plants/rubber-plant.png",
+          "soil": [
+            14,
+            46
+          ]
+        },
+        "variegated": {
+          "file": "plants/rubber-plant-variegated.png",
+          "soil": [
+            14,
+            46
+          ]
+        }
+      }
+    },
+    "prayer-plant": {
+      "name": "Prayer plant",
+      "latin": "Maranta leuconeura",
+      "tip": "Medium indirect light, humidity, and moist (not soggy) soil.",
+      "variegated": null,
+      "images": {
+        "plain": {
+          "file": "plants/prayer-plant.png",
+          "soil": [
+            18,
+            23
+          ]
+        }
+      }
+    },
+    "aloe-vera": {
+      "name": "Aloe vera",
+      "latin": "Aloe vera",
+      "tip": "Bright light and gritty soil. Water deeply every few weeks.",
+      "variegated": null,
+      "images": {
+        "plain": {
+          "file": "plants/aloe-vera.png",
+          "soil": [
+            21,
+            36
+          ]
+        }
+      }
+    }
+  },
+  "pots": {
+    "terracotta": {
+      "natural": {
+        "file": "pots/terracotta-natural.png",
+        "soil": [
+          16,
+          2
+        ]
+      },
+      "whitewashed": {
+        "file": "pots/terracotta-whitewashed.png",
+        "soil": [
+          16,
+          2
+        ]
+      },
+      "dark": {
+        "file": "pots/terracotta-dark.png",
+        "soil": [
+          16,
+          2
+        ]
+      }
+    },
+    "ceramic": {
+      "white": {
+        "file": "pots/ceramic-white.png",
+        "soil": [
+          16,
+          2
+        ]
+      },
+      "sage": {
+        "file": "pots/ceramic-sage.png",
+        "soil": [
+          16,
+          2
+        ]
+      },
+      "blush": {
+        "file": "pots/ceramic-blush.png",
+        "soil": [
+          16,
+          2
+        ]
+      },
+      "sky": {
+        "file": "pots/ceramic-sky.png",
+        "soil": [
+          16,
+          2
+        ]
+      },
+      "charcoal": {
+        "file": "pots/ceramic-charcoal.png",
+        "soil": [
+          16,
+          2
+        ]
+      },
+      "mustard": {
+        "file": "pots/ceramic-mustard.png",
+        "soil": [
+          16,
+          2
+        ]
+      }
+    },
+    "basket": {
+      "natural": {
+        "file": "pots/basket-natural.png",
+        "soil": [
+          16,
+          2
+        ]
+      },
+      "white": {
+        "file": "pots/basket-white.png",
+        "soil": [
+          16,
+          2
+        ]
+      },
+      "dark": {
+        "file": "pots/basket-dark.png",
+        "soil": [
+          16,
+          2
+        ]
+      }
+    },
+    "hanging": {
+      "white": {
+        "file": "pots/hanging-white.png",
+        "soil": [
+          16,
+          18
+        ]
+      },
+      "terracotta": {
+        "file": "pots/hanging-terracotta.png",
+        "soil": [
+          16,
+          18
+        ]
+      },
+      "sage": {
+        "file": "pots/hanging-sage.png",
+        "soil": [
+          16,
+          18
+        ]
+      },
+      "blush": {
+        "file": "pots/hanging-blush.png",
+        "soil": [
+          16,
+          18
+        ]
+      }
+    }
+  }
+}

@@ -364,7 +364,8 @@ static NSInteger hoursSetting(void) {
 
 - (NSDictionary *)selectedTheme {
     NSArray *themes = ClockThemes();
-    NSString *want = [NSUserDefaults.standardUserDefaults stringForKey:kThemeKey] ?: @"leaf-analogue";
+    // Pixel art is the only theme for now (sketch and minimal are paused); other saved choices are ignored.
+    NSString *want = @"pixel-fern";
     for (NSDictionary *t in themes)
         if ([t[@"id"] isEqual:want]) return t;
     return themes.firstObject;
@@ -404,11 +405,9 @@ static NSInteger hoursSetting(void) {
         [names addObject:themes[i][@"name"]];
         if ([themes[i][@"id"] isEqual:_clock.themeID]) themeIndex = (NSInteger)i;
     }
+    (void)names;
+    (void)themeIndex;
     MenuTab *clock = [MenuTab tab:@"clock" title:@"Clock" items:@[
-        [MenuItem picker:@"Clock face" values:names index:themeIndex changed:^(NSInteger i) {
-            [d setObject:themes[i][@"id"] forKey:kThemeKey];
-            [me loadSelectedTheme];
-        }],
         [MenuItem picker:@"Time format" values:@[@"12-hour", @"24-hour"] index:hoursSetting() == 24
                  changed:^(NSInteger i) {
             [d setInteger:i ? 24 : 12 forKey:kHoursKey];
@@ -465,11 +464,7 @@ static NSInteger hoursSetting(void) {
 
 // For now only the clock face; plants and colours join when they exist.
 - (void)shuffle {
-    NSArray *themes = ClockThemes();
-    if (!themes.count) return;
-    NSDictionary *t = themes[arc4random_uniform((uint32_t)themes.count)];
-    [NSUserDefaults.standardUserDefaults setObject:t[@"id"] forKey:kThemeKey];
-    [self loadSelectedTheme];
+    // Nothing to shuffle until the plant scene exists; the theme is fixed to pixel art for now.
     [_menu reloadTabs:[self menuTabs]];
 }
 

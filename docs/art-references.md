@@ -42,3 +42,5 @@ downloads).
 | [How to Paint: Watercolor Houseplants, Monstera](https://www.skillshare.com/en/classes/how-to-paint-watercolor-houseplants-monstera/1824036278) by Audrey Moon (class description) | Light sketch for form, then washes |
 
 Still to find: example images (the galleries found so far block automated downloads).
+
+The pixel art plants and pots are drawn by `themes/pixel/make_pixel_art.py` following these rules.
