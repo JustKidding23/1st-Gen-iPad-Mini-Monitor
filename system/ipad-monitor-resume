@@ -2,9 +2,12 @@
 # systemd system-sleep hook (installed to /usr/lib/systemd/system-sleep/ by scripts/install-resume-fix.sh).
 # After the PC wakes up, the iPad comes back as a new USB device, but a usbmuxd that was running across the sleep
 # often doesn't notice it, so the iPad stays invisible until it's unplugged. Restarting usbmuxd fixes that.
+# The restart is handed to systemd as a one-off timer: anything this hook starts in the background itself is
+# killed when the sleep service finishes.
 case "$1" in
 post)
-    ( sleep 3; systemctl restart usbmuxd.service ) >/dev/null 2>&1 &
+    systemd-run --quiet --on-active=4 --timer-property=AccuracySec=1s \
+        /usr/bin/systemctl restart usbmuxd.service || true
     ;;
 esac
 exit 0
