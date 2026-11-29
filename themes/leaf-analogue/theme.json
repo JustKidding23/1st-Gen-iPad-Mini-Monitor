@@ -1,0 +1,49 @@
+{
+  "format": 1,
+  "name": "Leaf Analogue",
+  "author": "1st Gen IPad Mini Monitor",
+  "style": "minimal",
+  "background": "#ffffff",
+  "clock": {
+    "type": "analogue",
+    "dial": "dial.png",
+    "sweep": true,
+    "hour": {
+      "image": "hour.png",
+      "pivot": [
+        0.5,
+        0.8421
+      ]
+    },
+    "minute": {
+      "image": "minute.png",
+      "pivot": [
+        0.5,
+        0.8889
+      ]
+    },
+    "second": {
+      "image": "second.png",
+      "pivot": [
+        0.5,
+        0.8387
+      ]
+    }
+  },
+  "landscape": {
+    "clock": {
+      "x": 0.5,
+      "y": 0.5,
+      "size": 0.84
+    },
+    "art": []
+  },
+  "portrait": {
+    "clock": {
+      "x": 0.5,
+      "y": 0.5,
+      "size": 0.84
+    },
+    "art": []
+  }
+}

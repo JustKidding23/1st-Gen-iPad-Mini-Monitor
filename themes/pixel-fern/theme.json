@@ -1,0 +1,43 @@
+{
+  "format": 1,
+  "name": "Pixel Fern",
+  "author": "1st Gen IPad Mini Monitor",
+  "style": "pixel",
+  "background": "#ffffff",
+  "pixelated": true,
+  "clock": {
+    "type": "digital",
+    "digits": "digits.png",
+    "hours": 24
+  },
+  "landscape": {
+    "clock": {
+      "x": 0.66,
+      "y": 0.47,
+      "size": 0.2
+    },
+    "art": [
+      {
+        "image": "fern.png",
+        "x": 0.18,
+        "y": 0.58,
+        "size": 0.7
+      }
+    ]
+  },
+  "portrait": {
+    "clock": {
+      "x": 0.5,
+      "y": 0.27,
+      "size": 0.2
+    },
+    "art": [
+      {
+        "image": "fern.png",
+        "x": 0.5,
+        "y": 0.7,
+        "size": 0.62
+      }
+    ]
+  }
+}

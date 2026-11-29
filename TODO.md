@@ -15,7 +15,8 @@ Ideas, none tried yet:
 - Dim or blank the screen on battery so it lasts longer (planned with the clock either way).
 
 ## Planned
-- Plant clock shown when the PC is off or asleep, with a few themes to pick in the settings menu.
+- More clock themes, including realism (public-domain botanical photos or illustrations, owner to choose).
+- An easy way to add your own themes (e.g. pushed from the PC over USB instead of copied by hand).
 - Constant 60 fps on/off (instead of only sending frames when the screen changes), in the iPad settings
   menu and in a KDE tray icon, kept in sync.
 - Rotation from KDE's display settings as well as the iPad.

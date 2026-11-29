@@ -12,6 +12,7 @@
 #include <unistd.h>
 
 #include "../../host/protocol.h"
+#import "ClockView.h"
 
 #pragma mark - Video view
 
@@ -294,6 +295,9 @@ static RotationMode rotationMode(void) {
     H264Feeder *_feeder;
     Link *_link;
     CFTimeInterval _lastKeyRequest;
+    ClockView *_clock;
+    BOOL _streaming;
+    NSTimer *_previewTimer;
 }
 
 - (void)loadView {
@@ -318,6 +322,10 @@ static RotationMode rotationMode(void) {
     _waiting.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [root addSubview:_video];
     [root addSubview:_waiting];
+    _clock = [ClockView new];
+    _clock.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [root addSubview:_clock];
+    [self loadSelectedTheme];
     self.view = root;
     _feeder = [[H264Feeder alloc] initWithLayer:_video.displayLayer];
     _link = [Link new];
@@ -328,6 +336,7 @@ static RotationMode rotationMode(void) {
 - (void)viewDidLayoutSubviews {
     _video.frame = self.view.bounds;
     _waiting.frame = self.view.bounds;
+    _clock.frame = self.view.bounds;
 }
 
 - (BOOL)prefersStatusBarHidden { return YES; }
@@ -337,6 +346,62 @@ static RotationMode rotationMode(void) {
     case RotationPortrait: return UIInterfaceOrientationMaskPortrait | UIInterfaceOrientationMaskPortraitUpsideDown;
     default: return UIInterfaceOrientationMaskAll;
     }
+}
+
+#pragma mark Clock
+
+static NSString *const kThemeKey = @"theme";
+
+- (void)loadSelectedTheme {
+    NSArray *themes = ClockThemes();
+    NSString *want = [NSUserDefaults.standardUserDefaults stringForKey:kThemeKey] ?: @"leaf-minimal";
+    NSDictionary *pick = themes.firstObject;
+    for (NSDictionary *t in themes)
+        if ([t[@"id"] isEqual:want]) pick = t;
+    BOOL ok = pick && [_clock loadTheme:pick];
+    _waiting.hidden = ok || _streaming; // the plain text is only a fallback when no theme loads
+    _clock.hidden = !ok || (_streaming && !_previewTimer);
+    [_clock setRunning:!_clock.hidden];
+}
+
+// The clock shows whenever the PC isn't sending a picture.
+- (void)showIdle:(BOOL)show {
+    _clock.hidden = !show || !_clock.themeID;
+    _waiting.hidden = !show || _clock.themeID != nil;
+    [_clock setRunning:!_clock.hidden];
+}
+
+- (void)showThemes {
+    UIAlertController *menu = [UIAlertController alertControllerWithTitle:@"Clock style"
+                                                                   message:nil
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    for (NSDictionary *t in ClockThemes()) {
+        NSString *title = [NSString stringWithFormat:@"%@%@ (%@)", [t[@"id"] isEqual:_clock.themeID] ? @"\u2713 " : @"",
+                                                     t[@"name"], t[@"style"]];
+        [menu addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+            [NSUserDefaults.standardUserDefaults setObject:t[@"id"] forKey:kThemeKey];
+            [self loadSelectedTheme];
+            [self previewClock];
+        }]];
+    }
+    [menu addAction:[UIAlertAction actionWithTitle:@"Back" style:UIAlertActionStyleCancel handler:^(UIAlertAction *a) {
+        [self showSettings];
+    }]];
+    [self presentViewController:menu animated:YES completion:nil];
+}
+
+// While the PC is connected the clock is hidden, so show a newly picked style for a few seconds.
+- (void)previewClock {
+    if (!_streaming) return;
+    [_previewTimer invalidate];
+    [self showIdle:YES];
+    _previewTimer = [NSTimer scheduledTimerWithTimeInterval:8 target:self selector:@selector(endPreview)
+                                                   userInfo:nil repeats:NO];
+}
+
+- (void)endPreview {
+    _previewTimer = nil;
+    if (_streaming) [self showIdle:NO];
 }
 
 #pragma mark Settings menu (hold three fingers for one second)
@@ -355,6 +420,12 @@ static RotationMode rotationMode(void) {
         [menu addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault
                                                handler:^(UIAlertAction *a) { [self setRotation:(RotationMode)i]; }]];
     }
+    NSString *themeName = @"none";
+    for (NSDictionary *t in ClockThemes())
+        if ([t[@"id"] isEqual:_clock.themeID]) themeName = t[@"name"];
+    [menu addAction:[UIAlertAction actionWithTitle:[@"Clock style: " stringByAppendingString:themeName]
+                                             style:UIAlertActionStyleDefault
+                                           handler:^(UIAlertAction *a) { [self showThemes]; }]];
     [menu addAction:[UIAlertAction actionWithTitle:@"Close app" style:UIAlertActionStyleDestructive
                                            handler:^(UIAlertAction *a) { [self closeApp]; }]];
     [menu addAction:[UIAlertAction actionWithTitle:@"Done" style:UIAlertActionStyleCancel handler:nil]];
@@ -399,15 +470,19 @@ static RotationMode rotationMode(void) {
 }
 
 - (void)linkDisconnected {
+    _streaming = NO;
     _video.hidden = YES;
-    _waiting.hidden = NO;
+    [self showIdle:YES];
     [_feeder reset];
 }
 
 - (void)linkVideo:(NSData *)au {
     if ([_feeder feedAnnexB:au.bytes length:au.length]) {
-        _video.hidden = NO;
-        _waiting.hidden = YES;
+        if (!_streaming) {
+            _streaming = YES;
+            _video.hidden = NO;
+            if (!_previewTimer) [self showIdle:NO];
+        }
         return;
     }
     CFTimeInterval now = CACurrentMediaTime();
