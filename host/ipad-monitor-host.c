@@ -35,8 +35,9 @@
 static struct {
     const char *encoder; /* NULL = pick one */
     int bitrate;         /* kbps */
+    int keepalive;       /* ms between repeats of an unchanged frame */
     gboolean verbose;
-} opt = {NULL, 20000, FALSE};
+} opt = {NULL, 20000, 33, FALSE};
 
 static struct {
     struct wl_display *display;
@@ -293,11 +294,13 @@ static gboolean start_pipeline(void)
         gboolean va = g_str_has_prefix(enc, "vah264");
         gchar *args = encoder_args(enc);
         gchar *desc = g_strdup_printf(
-            "pipewiresrc path=%u do-timestamp=true keepalive-time=1000 ! "
+            /* KWin may send no new frame when only the cursor leaves the screen, so a short
+             * keepalive is what clears the cursor from the iPad quickly. */
+            "pipewiresrc path=%u do-timestamp=true keepalive-time=%d ! "
             "%s ! %s name=enc %s ! "
             "video/x-h264,profile=main,stream-format=byte-stream,alignment=au ! "
             "appsink name=sink sync=false drop=true max-buffers=2 emit-signals=false",
-            st.node, va ? "vapostproc ! video/x-raw(memory:VAMemory),format=NV12" : "videoconvert ! video/x-raw,format=I420",
+            st.node, opt.keepalive, va ? "vapostproc ! video/x-raw(memory:VAMemory),format=NV12" : "videoconvert ! video/x-raw,format=I420",
             enc, args);
         g_free(args);
         VLOG("pipeline: %s", desc);
@@ -516,6 +519,7 @@ int main(int argc, char **argv)
     GOptionEntry entries[] = {
         {"encoder", 0, 0, G_OPTION_ARG_STRING, &opt.encoder, "GStreamer H.264 encoder to use", "NAME"},
         {"bitrate", 0, 0, G_OPTION_ARG_INT, &opt.bitrate, "Bitrate in kbit/s (default 20000)", "KBPS"},
+        {"keepalive", 0, 0, G_OPTION_ARG_INT, &opt.keepalive, "Repeat an unchanged frame every MS (default 33)", "MS"},
         {"verbose", 'v', 0, G_OPTION_ARG_NONE, &opt.verbose, "Log more", NULL},
         {NULL},
     };
