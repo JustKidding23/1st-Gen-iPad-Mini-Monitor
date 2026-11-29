@@ -541,38 +541,49 @@ def boston_fern(sp, rnd, var):
 
 
 def bird_of_paradise(sp, rnd, var):
-    """Strelitzia reginae, from photos: an upright clump of long stalks with big paddle-shaped blue-green leaves
-    (pale midrib, a few tears), and the flower: a horizontal beak with an orange fan and a blue tongue."""
+    """Strelitzia reginae, from photos: an upright clump of long stalks with big paddle-shaped leaves (pale midrib, a
+    few tears), a young leaf still rolled up, and the flower: a horizontal beak with an orange fan and a blue tongue.
+    Grown unevenly: more leaves on one side, different heights, the flower off to one side."""
     sx, sy = SOIL
-    leaves = [(-0.62, 30, 30), (0.66, 28, 29), (-0.3, 46, 33), (0.32, 42, 32), (0.04, 56, 31), (-0.9, 18, 24),
-              (0.95, 16, 23)]
+    lean_side = rnd.choice((-1, 1))
+    leaves = [(-0.7, 26, 29), (0.62, 32, 31), (-0.34, 44, 33), (0.28, 50, 32), (0.06, 38, 27), (-1.0, 16, 22),
+              (0.9 * lean_side, 22, 26), (0.45 * lean_side, 58, 30)]
+    leaves = [(l * (1.15 if l * lean_side > 0 else 0.9), h, sz) for l, h, sz in leaves]
     leaves.sort(key=lambda l: -abs(l[0]))
-    rib = ramp("#d9d2a0")
+    rib = ramp("#d8d4a2")
+    stalk = ramp("#5f7f45")
     for lean, h, size in leaves:
-        lean += rnd.uniform(-0.08, 0.08)
-        h *= rnd.uniform(0.92, 1.08)
+        lean += rnd.uniform(-0.12, 0.12)
+        h *= rnd.uniform(0.82, 1.15)
+        size *= rnd.uniform(0.88, 1.1)
         top = (sx + math.sin(lean) * h * 0.9, sy - h)
-        sp.stroke(curve((sx + lean * 4, sy), (sx + math.sin(lean) * h * 0.25, sy - h * 0.6), top), ramp("#5d7f4a"), 1, 4)
-        lf = leaf(top[0], top[1] + 1, size, size * 0.4, lean * 1.35, "oval", droop=rnd.uniform(0.15, 0.45),
-                  skew=rnd.uniform(-0.12, 0.12))
-        rmp = leaf_ramp(rnd, "#3f7a62")
+        sp.stroke(curve((sx + lean * 4, sy), (sx + math.sin(lean) * h * rnd.uniform(0.15, 0.35), sy - h * 0.6), top),
+                  stalk, 1, 4)
+        lf = leaf(top[0], top[1] + 1, size, size * rnd.uniform(0.36, 0.44), lean * rnd.uniform(1.1, 1.6), "oval",
+                  droop=rnd.uniform(0.1, 0.6), skew=rnd.uniform(-0.18, 0.18))
+        rmp = leaf_ramp(rnd, "#4f7f4a")
         cells = sp.leaf(lf, rmp, gloss=0.08)
         sp.recolour(sp.raster_line(lf["mid"][1:-2]) & cells, rib, -1)
-        for _ in range(rnd.randint(0, 2)):  # tears from the edge towards the midrib, along the side veins
-            (mx, my), (nx, ny), w = at(lf, rnd.uniform(0.35, 0.8))
+        for _ in range(rnd.randint(0, 3)):  # tears from the edge towards the midrib, along the side veins
+            (mx, my), (nx, ny), w = at(lf, rnd.uniform(0.3, 0.85))
             s_ = rnd.choice((-1, 1))
             sp.cut(sp.raster_line([(mx + s_ * nx * (w + 1.5), my + s_ * ny * (w + 1.5) - 1.5),
-                                   (mx + s_ * nx * w * 0.35, my + s_ * ny * w * 0.35)]))
-    # the flower: a stalk, a beak (spathe) pointing sideways, orange sepals fanning up, a blue tongue
-    fx, fy = sx + 7, sy - 46
-    sp.stroke(curve((sx + 2, sy), (sx + 4, sy - 26), (fx, fy)), ramp("#5d7f4a"), 2, 4)
-    beak = leaf(fx - 2, fy + 1, 19, 5, 1.42, "lance", droop=0.2)
-    cells = sp.leaf(beak, ramp("#4f7a52"))
-    sp.recolour({c for c in cells if c[1] > fy}, ramp("#8a5a7a"), 0)   # purple-red underside
+                                   (mx + s_ * nx * w * rnd.uniform(0.2, 0.5), my + s_ * ny * w * rnd.uniform(0.2, 0.5))]))
+    # a young leaf still rolled up like a spear
+    yl = rnd.uniform(-0.12, 0.12)
+    sp.stroke([(sx, sy), (sx + yl * 20, sy - 40)], stalk, 1, 4)
+    sp.leaf(leaf(sx + yl * 20, sy - 39, 16, 3.2, yl * 1.2, "lance", droop=0.05), leaf_ramp(rnd, "#5f8f4c", young=True))
+    # the flower: on its own stalk off to one side, a beak (spathe) pointing sideways, orange fan, blue tongue
+    side = -lean_side
+    fx, fy = sx + side * rnd.uniform(5, 10), sy - rnd.uniform(40, 50)
+    sp.stroke(curve((sx + side * 2, sy), (sx + side * 3, sy - 26), (fx, fy)), stalk, 2, 4)
+    beak = leaf(fx - side * 2, fy + 1, 19, 5, side * 1.42, "lance", droop=0.2)
+    cells = sp.leaf(beak, ramp("#5a7d4c"))
+    sp.recolour({c for c in cells if c[1] > fy}, ramp("#8a5a74"), 0)   # purple-red underside
     for ang, ln in ((-0.1, 13), (0.25, 15), (0.58, 12)):
-        petal = leaf(fx + 3, fy - 1, ln, 4, ang, "lance", droop=0.15)
+        petal = leaf(fx + side * 3, fy - 1, ln * rnd.uniform(0.9, 1.1), 4, side * ang, "lance", droop=0.15)
         sp.leaf(petal, ramp("#f08a2c"), light=0.06, separate=False)
-    tongue = leaf(fx + 4, fy - 1, 12, 3, 0.95, "lance", droop=0.1)
+    tongue = leaf(fx + side * 4, fy - 1, 12, 3, side * 0.95, "lance", droop=0.1)
     sp.leaf(tongue, ramp("#3c5fc4"), separate=False)
 
 
@@ -912,7 +923,11 @@ def ropes_for(info, plants_dir, stem):
     rope_line(back, (ox - RIM_X + 1, oy), (kx - 1, ky))
     rope_line(back, (ox + RIM_X - 2, oy), (kx, ky))
     rope_line(back, (kx - 1, ky), (kx - 1, 1))  # the hanger, up to the top of the image (the app extends it)
-    rope_line(front, (ox - 1, oy + round(RIM_RY)), (kx - 1, ky + 2))
+    # the front rope ties on to one side of the rim's front, never the middle (it would hide the stem)
+    rnd = random.Random(stem + "rope")
+    dx = rnd.choice((-1, 1)) * rnd.uniform(7, RIM_X - 5)
+    fy = oy + RIM_RY * math.sqrt(max(0, 1 - (dx / RIM_X) ** 2))
+    rope_line(front, (ox + dx - 0.5, fy), (kx - 1, ky + 2))
     for c in front.raster([(kx + math.cos(a) * 2.6, ky + math.sin(a) * 2.2) for a in
                            (k / 14 * math.tau for k in range(14))]):
         front.put(c, ROPE, 5 + (1.5 if c[0] < kx else 0) - (1 if c[1] > ky else 0))   # the knot

@@ -281,15 +281,15 @@
         "plain": {
           "file": "plants/bird-of-paradise.png",
           "soil": [
-            38,
-            87
+            35,
+            78
           ],
           "ropes": {
             "back": "plants/bird-of-paradise-ropes-back.png",
             "front": "plants/bird-of-paradise-ropes-front.png",
             "soil": [
               25,
-              109
+              100
             ]
           }
         }
