@@ -22,6 +22,11 @@ cp ios/app/Info.plist "$APP/Info.plist"
 mkdir -p "$APP/fonts" "$APP/icons"
 cp ios/app/fonts/*.ttf ios/app/fonts/Monocraft-LICENSE.txt "$APP/fonts/"
 cp ios/app/icons/*.png "$APP/icons/"
+# Pixel art plant library (themes/pixel/make_pixel_art.py).
+mkdir -p "$APP/PixelArt/plants" "$APP/PixelArt/pots"
+cp themes/pixel/pixel-art.json "$APP/PixelArt/"
+cp themes/pixel/plants/*.png "$APP/PixelArt/plants/"
+cp themes/pixel/pots/*.png "$APP/PixelArt/pots/"
 # Built-in clock themes: each theme's json and images (docs/themes.md).
 for t in themes/*/; do
   [ -f "$t/theme.json" ] || continue

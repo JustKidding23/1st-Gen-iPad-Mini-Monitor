@@ -19,6 +19,9 @@ Built with the use of AI (Claude).
 
 - A clock when the PC isn't sending a picture, in swappable themes: analogue or digital, pixel art,
   sketch or minimal.
+- The clock screen is a pixel art plant scene: 1 to 3 houseplants (15 species, plain or variegated) in
+  terracotta, glazed ceramic, woven basket or hanging planters, ready-made layouts, background colours,
+  names, Latin names and care tips, plant of the day, shuffle and a gentle sway.
 - A settings menu on the iPad (hold three fingers for one second) with a live preview: clock face,
   12/24-hour, rotation, clock-only mode (the PC stops using the iPad as a screen) and Close app. Make your own clock themes: [docs/themes.md](docs/themes.md).
 

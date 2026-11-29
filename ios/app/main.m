@@ -14,6 +14,7 @@
 #include "../../host/protocol.h"
 #import "ClockView.h"
 #import "MenuView.h"
+#import "SceneView.h"
 
 #pragma mark - Video view
 
@@ -296,10 +297,10 @@ static RotationMode rotationMode(void) {
     H264Feeder *_feeder;
     Link *_link;
     CFTimeInterval _lastKeyRequest;
-    ClockView *_clock;
+    SceneView *_scene;        // the clock screen: plants, pots, clock
     BOOL _streaming;  // the PC is sending a picture
     MenuView *_menu;
-    ClockView *_previewClock; // the live preview inside the menu
+    SceneView *_previewScene; // the live preview inside the menu
 }
 
 static NSString *const kThemeKey = @"theme";
@@ -334,9 +335,9 @@ static NSInteger hoursSetting(void) {
     _waiting.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [root addSubview:_video];
     [root addSubview:_waiting];
-    _clock = [ClockView new];
-    _clock.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    [root addSubview:_clock];
+    _scene = [SceneView new];
+    _scene.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [root addSubview:_scene];
     self.view = root;
     [self loadSelectedTheme];
     _feeder = [[H264Feeder alloc] initWithLayer:_video.displayLayer];
@@ -348,7 +349,7 @@ static NSInteger hoursSetting(void) {
 - (void)viewDidLayoutSubviews {
     _video.frame = self.view.bounds;
     _waiting.frame = self.view.bounds;
-    _clock.frame = self.view.bounds;
+    _scene.frame = self.view.bounds;
     _menu.frame = self.view.bounds;
 }
 
@@ -376,20 +377,21 @@ static NSInteger hoursSetting(void) {
 
 - (void)loadSelectedTheme {
     NSDictionary *pick = [self selectedTheme];
-    for (ClockView *c in @[_clock, _previewClock ?: _clock]) {
-        c.hours = hoursSetting();
-        if (pick) [c loadTheme:pick];
+    for (SceneView *scene in @[_scene, _previewScene ?: _scene]) {
+        scene.clock.hours = hoursSetting();
+        if (pick) [scene.clock loadTheme:pick];
+        [scene reload];
     }
     [self updateScreen];
 }
 
-// What the iPad shows: the PC picture while one arrives (and clock-only is off), otherwise the clock.
+// What the iPad shows: the PC picture while one arrives (and clock-only is off), otherwise the plant scene.
 - (void)updateScreen {
     BOOL picture = _streaming && !clockOnly();
     _video.hidden = !picture;
-    _clock.hidden = picture || !_clock.themeID;
-    _waiting.hidden = picture || _clock.themeID != nil;
-    [_clock setRunning:!_clock.hidden && !_menu];
+    _scene.hidden = picture || !_scene.clock.themeID;
+    _waiting.hidden = picture || _scene.clock.themeID != nil;
+    [_scene setRunning:!_scene.hidden && !_menu];
 }
 
 #pragma mark Settings menu (hold three fingers for one second)
@@ -398,18 +400,21 @@ static NSInteger hoursSetting(void) {
     if (g.state == UIGestureRecognizerStateBegan && !_menu) [self showSettings];
 }
 
+// Saves scene settings and redraws both scenes; `rebuild` also refreshes the menu (for choices that change
+// which other choices exist, like the number of plants or the pot style).
+- (void)sceneChanged:(NSDictionary *)settings rebuild:(BOOL)rebuild {
+    [SceneSettings save:settings];
+    [_scene reload];
+    [_previewScene reload];
+    if (rebuild) [_menu reloadTabs:[self menuTabs]];
+}
+
 - (NSArray<MenuTab *> *)menuTabs {
     __weak RootController *me = self;
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
-    NSArray *themes = ClockThemes();
-    NSMutableArray *names = [NSMutableArray array];
-    NSInteger themeIndex = 0;
-    for (NSUInteger i = 0; i < themes.count; i++) {
-        [names addObject:themes[i][@"name"]];
-        if ([themes[i][@"id"] isEqual:_clock.themeID]) themeIndex = (NSInteger)i;
-    }
-    (void)names;
-    (void)themeIndex;
+    NSMutableDictionary *st = [SceneSettings load];
+    PlantLibrary *lib = PlantLibrary.shared;
+
     MenuTab *clock = [MenuTab tab:@"clock" title:@"Clock" items:@[
         [MenuItem picker:@"Clock type" values:@[@"Analogue", @"Digital"] index:[d integerForKey:kClockTypeKey]
                  changed:^(NSInteger i) {
@@ -422,16 +427,86 @@ static NSInteger hoursSetting(void) {
             [me loadSelectedTheme];
         }],
     ]];
-    MenuTab *plants = [MenuTab tab:@"leaf" title:@"Plants" items:@[
-        [MenuItem note:@"Coming next: 15 houseplants in coloured sketch, pixel art and minimal styles, with pots, "
-                        "variegation, layouts and plant of the day."],
-    ]];
+
+    NSInteger count = MIN(MAX([st[@"count"] integerValue], 1), 3);
+    NSMutableArray *plantItems = [NSMutableArray array];
+    [plantItems addObject:[MenuItem picker:@"Number of plants" values:@[@"1", @"2", @"3"] index:count - 1
+                                   changed:^(NSInteger i) {
+        st[@"count"] = @(i + 1);
+        st[@"layout"] = @0;
+        [me sceneChanged:st rebuild:YES];
+    }]];
+    [plantItems addObject:[MenuItem picker:@"Layout" values:[SceneSettings layoutNamesForCount:count]
+                                     index:[st[@"layout"] integerValue] changed:^(NSInteger i) {
+        st[@"layout"] = @(i);
+        [me sceneChanged:st rebuild:NO];
+    }]];
+    NSMutableArray *names = [NSMutableArray array];
+    for (NSString *sid in lib.speciesIDs) [names addObject:[lib species:sid][@"name"]];
+    for (NSUInteger n = 0; n < (NSUInteger)count; n++) {
+        NSMutableDictionary *slot = st[@"slots"][n];
+        NSDictionary *sp = [lib species:slot[@"species"]];
+        [plantItems addObject:[MenuItem note:[NSString stringWithFormat:@"- Plant %lu -", (unsigned long)n + 1]]];
+        NSUInteger si = [lib.speciesIDs indexOfObject:slot[@"species"]];
+        [plantItems addObject:[MenuItem picker:@"Plant" values:names index:si == NSNotFound ? 0 : (NSInteger)si
+                                       changed:^(NSInteger i) {
+            slot[@"species"] = lib.speciesIDs[i];
+            [me sceneChanged:st rebuild:YES];
+        }]];
+        if (sp[@"variegated"] != [NSNull null]) {
+            NSString *cultivar = [NSString stringWithFormat:@"'%@'", sp[@"variegated"]];
+            [plantItems addObject:[MenuItem picker:@"Variegation" values:@[@"Plain", cultivar]
+                                             index:[slot[@"variegated"] boolValue] changed:^(NSInteger i) {
+                slot[@"variegated"] = @(i == 1);
+                [me sceneChanged:st rebuild:NO];
+            }]];
+        }
+        NSMutableArray *potNames = [NSMutableArray array];
+        for (NSString *p in lib.potStyles) [potNames addObject:[PlantLibrary potName:p]];
+        NSUInteger pi = [lib.potStyles indexOfObject:slot[@"pot"]];
+        [plantItems addObject:[MenuItem picker:@"Pot" values:potNames index:pi == NSNotFound ? 0 : (NSInteger)pi
+                                       changed:^(NSInteger i) {
+            slot[@"pot"] = lib.potStyles[i];
+            slot[@"colour"] = [lib coloursForPot:lib.potStyles[i]].firstObject;
+            [me sceneChanged:st rebuild:YES];
+        }]];
+        NSArray *colours = [lib coloursForPot:slot[@"pot"]];
+        NSMutableArray *colourNames = [NSMutableArray array];
+        for (NSString *c in colours) [colourNames addObject:c.capitalizedString];
+        NSUInteger ci = [colours indexOfObject:slot[@"colour"]];
+        [plantItems addObject:[MenuItem picker:@"Pot colour" values:colourNames
+                                         index:ci == NSNotFound ? 0 : (NSInteger)ci changed:^(NSInteger i) {
+            slot[@"colour"] = colours[i];
+            [me sceneChanged:st rebuild:NO];
+        }]];
+        [plantItems addObject:[MenuItem picker:@"Plant of the day" values:@[@"Off", @"On"]
+                                         index:[slot[@"daily"] boolValue] changed:^(NSInteger i) {
+            slot[@"daily"] = @(i == 1);
+            [me sceneChanged:st rebuild:NO];
+        }]];
+    }
+    MenuTab *plants = [MenuTab tab:@"leaf" title:@"Plants" items:plantItems];
+
+    NSMutableArray *bgNames = [NSMutableArray array];
+    for (NSArray *b in SceneSettings.backgrounds) [bgNames addObject:b[0]];
     MenuTab *colours = [MenuTab tab:@"palette" title:@"Colours" items:@[
-        [MenuItem note:@"Coming next: background colours in whites, soft greens, warm and cool tones."],
+        [MenuItem picker:@"Background" values:bgNames index:[st[@"background"] integerValue] changed:^(NSInteger i) {
+            st[@"background"] = @(i);
+            [me sceneChanged:st rebuild:NO];
+        }],
     ]];
     MenuTab *screen = [MenuTab tab:@"screen" title:@"Screen" items:@[
         [MenuItem picker:@"Rotation" values:@[@"Turn with iPad", @"Landscape", @"Portrait"] index:rotationMode()
                  changed:^(NSInteger i) { [me setRotation:(RotationMode)i]; }],
+        [MenuItem picker:@"Plant labels" values:@[@"None", @"Names", @"Names + care tip"]
+                   index:[st[@"labels"] integerValue] changed:^(NSInteger i) {
+            st[@"labels"] = @(i);
+            [me sceneChanged:st rebuild:NO];
+        }],
+        [MenuItem picker:@"Gentle sway" values:@[@"Off", @"On"] index:[st[@"sway"] boolValue] changed:^(NSInteger i) {
+            st[@"sway"] = @(i == 1);
+            [me sceneChanged:st rebuild:NO];
+        }],
         [MenuItem note:@"Coming next: brightness, dim on battery and night dimming."],
     ]];
     MenuTab *pc = [MenuTab tab:@"plug" title:@"PC" items:@[
@@ -448,12 +523,12 @@ static NSInteger hoursSetting(void) {
 }
 
 - (void)showSettings {
-    _previewClock = [ClockView new];
-    _previewClock.userInteractionEnabled = NO;
-    _previewClock.hours = hoursSetting();
-    if ([self selectedTheme]) [_previewClock loadTheme:[self selectedTheme]];
-    [_previewClock setRunning:YES];
-    _menu = [[MenuView alloc] initWithTabs:[self menuTabs] preview:_previewClock];
+    _previewScene = [SceneView new];
+    _previewScene.userInteractionEnabled = NO;
+    _previewScene.clock.hours = hoursSetting();
+    if ([self selectedTheme]) [_previewScene.clock loadTheme:[self selectedTheme]];
+    [_previewScene setRunning:YES];
+    _menu = [[MenuView alloc] initWithTabs:[self menuTabs] preview:_previewScene];
     __weak RootController *me = self;
     _menu.closed = ^{ [me menuClosed]; };
     _menu.shuffle = ^{ [me shuffle]; };
@@ -464,16 +539,15 @@ static NSInteger hoursSetting(void) {
 }
 
 - (void)menuClosed {
-    [_previewClock setRunning:NO];
-    _previewClock = nil;
+    [_previewScene setRunning:NO];
+    _previewScene = nil;
     _menu = nil;
     [self updateScreen];
 }
 
-// For now only the clock face; plants and colours join when they exist.
+// A random combination of everything in the scene (plants, pots, colours, layout).
 - (void)shuffle {
-    // Nothing to shuffle until the plant scene exists; the theme is fixed to pixel art for now.
-    [_menu reloadTabs:[self menuTabs]];
+    [self sceneChanged:[SceneSettings shuffled] rebuild:YES];
 }
 
 - (void)setRotation:(RotationMode)mode {
@@ -559,11 +633,52 @@ static NSInteger hoursSetting(void) {
 - (BOOL)application:(UIApplication *)app didFinishLaunchingWithOptions:(NSDictionary *)options {
     app.idleTimerDisabled = YES;
     MenuRegisterFonts(); // Monocraft is also the digital clock's font
+    [NSTimer scheduledTimerWithTimeInterval:1 target:self selector:@selector(checkSnapshotRequest) userInfo:nil
+                                    repeats:YES];
     clearState(); // opened again: the keeper looks after it again
     self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
     self.window.rootViewController = [RootController new];
     [self.window makeKeyAndVisible];
     return YES;
+}
+
+// Debug: when /var/mobile/Library/IPadMonitor/snap-request exists, save a picture of the screen to snap.png
+// next to it (for checking layouts over SSH). The PC picture itself doesn't show up in these snapshots.
+- (void)checkSnapshotRequest {
+    NSString *dir = @"/var/mobile/Library/IPadMonitor";
+    NSString *req = [dir stringByAppendingPathComponent:@"snap-request"];
+    if (![NSFileManager.defaultManager fileExistsAtPath:req]) return;
+    // The request may hold JSON: {"size": [w, h], "scene": {scene settings}, "clockType": 0|1} to render a test
+    // scene off screen instead of the screen itself.
+    NSData *data = [NSData dataWithContentsOfFile:req];
+    [NSFileManager.defaultManager removeItemAtPath:req error:nil];
+    NSDictionary *spec = data.length ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+    UIImage *img;
+    if ([spec isKindOfClass:NSDictionary.class]) {
+        CGSize size = CGSizeMake([spec[@"size"][0] doubleValue] ?: 1024, [spec[@"size"][1] doubleValue] ?: 768);
+        SceneView *scene = [[SceneView alloc] initWithFrame:CGRectMake(0, 0, size.width, size.height)];
+        if (spec[@"clockType"]) [NSUserDefaults.standardUserDefaults setInteger:[spec[@"clockType"] integerValue]
+                                                                         forKey:@"clockType"];
+        NSString *theme = [NSUserDefaults.standardUserDefaults integerForKey:@"clockType"] == 1 ? @"pixel-fern"
+                                                                                                : @"pixel-analogue";
+        for (NSDictionary *t in ClockThemes())
+            if ([t[@"id"] isEqual:theme]) [scene.clock loadTheme:t];
+        NSMutableDictionary *st = [SceneSettings load];
+        [st addEntriesFromDictionary:spec[@"scene"] ?: @{}];
+        [scene reloadWithSettings:st];
+        [scene layoutIfNeeded];
+        [scene.clock layoutIfNeeded];
+        UIGraphicsBeginImageContextWithOptions(size, YES, 1);
+        [scene.layer renderInContext:UIGraphicsGetCurrentContext()];
+        img = UIGraphicsGetImageFromCurrentImageContext();
+        UIGraphicsEndImageContext();
+    } else {
+        UIGraphicsBeginImageContextWithOptions(self.window.bounds.size, YES, 1);
+        [self.window drawViewHierarchyInRect:self.window.bounds afterScreenUpdates:YES];
+        img = UIGraphicsGetImageFromCurrentImageContext();
+        UIGraphicsEndImageContext();
+    }
+    [UIImagePNGRepresentation(img) writeToFile:[dir stringByAppendingPathComponent:@"snap.png"] atomically:YES];
 }
 
 // Home was pressed (or another app opened): the keeper brings the monitor back.

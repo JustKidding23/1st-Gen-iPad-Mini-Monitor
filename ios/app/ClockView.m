@@ -32,6 +32,7 @@ static UIColor *colorFrom(id hex, UIColor *fallback) {
 static double num(id v, double fallback) { return [v respondsToSelector:@selector(doubleValue)] ? [v doubleValue] : fallback; }
 
 @implementation ClockView {
+    // (placement and sceneMode are set by the plant scene before loadTheme:)
     NSDictionary *_json;
     NSString *_dir;
     BOOL _pixelated, _analogue, _sweep, _twelve, _seconds;
@@ -75,7 +76,7 @@ static double num(id v, double fallback) { return [v respondsToSelector:@selecto
     _sweep = [clock[@"sweep"] boolValue];
     _twelve = (_hours ?: num(clock[@"hours"], 24)) == 12;
     _seconds = [clock[@"seconds"] boolValue];
-    self.backgroundColor = colorFrom(_json[@"background"], UIColor.whiteColor);
+    self.backgroundColor = _sceneMode ? UIColor.clearColor : colorFrom(_json[@"background"], UIColor.whiteColor);
     _bg = [self image:_json[@"background_image"]] ? [self imageView:[self image:_json[@"background_image"]]] : nil;
     _bg.contentMode = UIViewContentModeScaleAspectFill;
     _bg.clipsToBounds = YES;
@@ -133,7 +134,7 @@ static double num(id v, double fallback) { return [v respondsToSelector:@selecto
         _bg.image = p ?: [self image:_json[@"background_image"]];
         _bg.frame = self.bounds;
     }
-    NSArray *art = [self layout][@"art"];
+    NSArray *art = _sceneMode ? @[] : [self layout][@"art"];
     for (NSUInteger i = 0; i < _art.count; i++) {
         UIImageView *v = _art[i];
         NSDictionary *a = i < art.count ? art[i] : nil;
@@ -144,7 +145,7 @@ static double num(id v, double fallback) { return [v respondsToSelector:@selecto
         v.bounds = CGRectMake(0, 0, w, h);
         v.center = CGPointMake(num(a[@"x"], 0.5) * s.width, num(a[@"y"], 0.5) * s.height);
     }
-    NSDictionary *c = [self layout][@"clock"];
+    NSDictionary *c = _placement ?: [self layout][@"clock"];
     CGPoint centre = CGPointMake(num(c[@"x"], 0.5) * s.width, num(c[@"y"], 0.5) * s.height);
     CGFloat size = num(c[@"size"], 0.3) * shortSide;
     if (_analogue && _dial.image) {
@@ -169,6 +170,11 @@ static double num(id v, double fallback) { return [v respondsToSelector:@selecto
     }
     _text = nil; // re-place digits
     [self tick];
+}
+
+- (void)setPlacement:(NSDictionary *)placement {
+    _placement = [placement copy];
+    [self setNeedsLayout];
 }
 
 - (void)setRunning:(BOOL)running {
@@ -214,7 +220,7 @@ static double num(id v, double fallback) { return [v respondsToSelector:@selecto
     if (!_glyphs) return;
     for (UIView *v in _digitViews) [v removeFromSuperview];
     [_digitViews removeAllObjects];
-    NSDictionary *c = [self layout][@"clock"];
+    NSDictionary *c = _placement ?: [self layout][@"clock"];
     CGSize s = self.bounds.size;
     CGFloat height = num(c[@"size"], 0.3) * MIN(s.width, s.height);
     CGFloat k = height / _glyphs[0].size.height, cellW = _glyphs[0].size.width * k;
