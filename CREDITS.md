@@ -5,3 +5,4 @@
 - [theos/sdks](https://github.com/theos/sdks) and [L1ghtmann/llvm-project](https://github.com/L1ghtmann/llvm-project):
   SDK and linker, downloaded at build time.
 - [KDE plasma-wayland-protocols](https://invent.kde.org/libraries/plasma-wayland-protocols): `host/protocol/zkde-screencast-unstable-v1.xml` (LGPL-2.1-or-later, Aleix Pol Gonzalez).
+- [Monocraft](https://github.com/IdreesInc/Monocraft) by Idrees Hassan: the menu font (`ios/app/fonts`, SIL Open Font License 1.1, licence included).

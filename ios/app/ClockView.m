@@ -73,7 +73,7 @@ static double num(id v, double fallback) { return [v respondsToSelector:@selecto
     _pixelated = [_json[@"pixelated"] boolValue];
     _analogue = [clock[@"type"] isEqual:@"analogue"];
     _sweep = [clock[@"sweep"] boolValue];
-    _twelve = num(clock[@"hours"], 24) == 12;
+    _twelve = (_hours ?: num(clock[@"hours"], 24)) == 12;
     _seconds = [clock[@"seconds"] boolValue];
     self.backgroundColor = colorFrom(_json[@"background"], UIColor.whiteColor);
     _bg = [self image:_json[@"background_image"]] ? [self imageView:[self image:_json[@"background_image"]]] : nil;

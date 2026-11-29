@@ -13,6 +13,7 @@
 
 #include "../../host/protocol.h"
 #import "ClockView.h"
+#import "MenuView.h"
 
 #pragma mark - Video view
 
@@ -296,8 +297,18 @@ static RotationMode rotationMode(void) {
     Link *_link;
     CFTimeInterval _lastKeyRequest;
     ClockView *_clock;
-    BOOL _streaming;
-    NSTimer *_previewTimer;
+    BOOL _streaming;  // the PC is sending a picture
+    MenuView *_menu;
+    ClockView *_previewClock; // the live preview inside the menu
+}
+
+static NSString *const kThemeKey = @"theme";
+static NSString *const kHoursKey = @"hours";        // 12 (default) or 24
+static NSString *const kClockOnlyKey = @"clockOnly"; // YES: the PC gets no screen, the clock stays up
+
+static BOOL clockOnly(void) { return [NSUserDefaults.standardUserDefaults boolForKey:kClockOnlyKey]; }
+static NSInteger hoursSetting(void) {
+    return [NSUserDefaults.standardUserDefaults integerForKey:kHoursKey] == 24 ? 24 : 12;
 }
 
 - (void)loadView {
@@ -316,7 +327,7 @@ static RotationMode rotationMode(void) {
     _video.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     _waiting = [UILabel new];
     _waiting.text = @"Waiting for the PC";
-    _waiting.font = [UIFont systemFontOfSize:28 weight:UIFontWeightLight];
+    _waiting.font = MenuFont(26, NO);
     _waiting.textColor = [UIColor colorWithRed:0.18 green:0.42 blue:0.25 alpha:1];
     _waiting.textAlignment = NSTextAlignmentCenter;
     _waiting.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
@@ -325,8 +336,8 @@ static RotationMode rotationMode(void) {
     _clock = [ClockView new];
     _clock.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [root addSubview:_clock];
-    [self loadSelectedTheme];
     self.view = root;
+    [self loadSelectedTheme];
     _feeder = [[H264Feeder alloc] initWithLayer:_video.displayLayer];
     _link = [Link new];
     _link.delegate = self;
@@ -337,6 +348,7 @@ static RotationMode rotationMode(void) {
     _video.frame = self.view.bounds;
     _waiting.frame = self.view.bounds;
     _clock.frame = self.view.bounds;
+    _menu.frame = self.view.bounds;
 }
 
 - (BOOL)prefersStatusBarHidden { return YES; }
@@ -350,86 +362,115 @@ static RotationMode rotationMode(void) {
 
 #pragma mark Clock
 
-static NSString *const kThemeKey = @"theme";
+- (NSDictionary *)selectedTheme {
+    NSArray *themes = ClockThemes();
+    NSString *want = [NSUserDefaults.standardUserDefaults stringForKey:kThemeKey] ?: @"leaf-analogue";
+    for (NSDictionary *t in themes)
+        if ([t[@"id"] isEqual:want]) return t;
+    return themes.firstObject;
+}
 
 - (void)loadSelectedTheme {
-    NSArray *themes = ClockThemes();
-    NSString *want = [NSUserDefaults.standardUserDefaults stringForKey:kThemeKey] ?: @"leaf-minimal";
-    NSDictionary *pick = themes.firstObject;
-    for (NSDictionary *t in themes)
-        if ([t[@"id"] isEqual:want]) pick = t;
-    BOOL ok = pick && [_clock loadTheme:pick];
-    _waiting.hidden = ok || _streaming; // the plain text is only a fallback when no theme loads
-    _clock.hidden = !ok || (_streaming && !_previewTimer);
-    [_clock setRunning:!_clock.hidden];
-}
-
-// The clock shows whenever the PC isn't sending a picture.
-- (void)showIdle:(BOOL)show {
-    _clock.hidden = !show || !_clock.themeID;
-    _waiting.hidden = !show || _clock.themeID != nil;
-    [_clock setRunning:!_clock.hidden];
-}
-
-- (void)showThemes {
-    UIAlertController *menu = [UIAlertController alertControllerWithTitle:@"Clock style"
-                                                                   message:nil
-                                                            preferredStyle:UIAlertControllerStyleAlert];
-    for (NSDictionary *t in ClockThemes()) {
-        NSString *title = [NSString stringWithFormat:@"%@%@ (%@)", [t[@"id"] isEqual:_clock.themeID] ? @"\u2713 " : @"",
-                                                     t[@"name"], t[@"style"]];
-        [menu addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-            [NSUserDefaults.standardUserDefaults setObject:t[@"id"] forKey:kThemeKey];
-            [self loadSelectedTheme];
-            [self previewClock];
-        }]];
+    NSDictionary *pick = [self selectedTheme];
+    for (ClockView *c in @[_clock, _previewClock ?: _clock]) {
+        c.hours = hoursSetting();
+        if (pick) [c loadTheme:pick];
     }
-    [menu addAction:[UIAlertAction actionWithTitle:@"Back" style:UIAlertActionStyleCancel handler:^(UIAlertAction *a) {
-        [self showSettings];
-    }]];
-    [self presentViewController:menu animated:YES completion:nil];
+    [self updateScreen];
 }
 
-// While the PC is connected the clock is hidden, so show a newly picked style for a few seconds.
-- (void)previewClock {
-    if (!_streaming) return;
-    [_previewTimer invalidate];
-    [self showIdle:YES];
-    _previewTimer = [NSTimer scheduledTimerWithTimeInterval:8 target:self selector:@selector(endPreview)
-                                                   userInfo:nil repeats:NO];
-}
-
-- (void)endPreview {
-    _previewTimer = nil;
-    if (_streaming) [self showIdle:NO];
+// What the iPad shows: the PC picture while one arrives (and clock-only is off), otherwise the clock.
+- (void)updateScreen {
+    BOOL picture = _streaming && !clockOnly();
+    _video.hidden = !picture;
+    _clock.hidden = picture || !_clock.themeID;
+    _waiting.hidden = picture || _clock.themeID != nil;
+    [_clock setRunning:!_clock.hidden && !_menu];
 }
 
 #pragma mark Settings menu (hold three fingers for one second)
 
 - (void)settingsGesture:(UILongPressGestureRecognizer *)g {
-    if (g.state == UIGestureRecognizerStateBegan && !self.presentedViewController) [self showSettings];
+    if (g.state == UIGestureRecognizerStateBegan && !_menu) [self showSettings];
+}
+
+- (NSArray<MenuTab *> *)menuTabs {
+    __weak RootController *me = self;
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    NSArray *themes = ClockThemes();
+    NSMutableArray *names = [NSMutableArray array];
+    NSInteger themeIndex = 0;
+    for (NSUInteger i = 0; i < themes.count; i++) {
+        [names addObject:themes[i][@"name"]];
+        if ([themes[i][@"id"] isEqual:_clock.themeID]) themeIndex = (NSInteger)i;
+    }
+    MenuTab *clock = [MenuTab tab:@"clock" title:@"Clock" items:@[
+        [MenuItem picker:@"Clock face" values:names index:themeIndex changed:^(NSInteger i) {
+            [d setObject:themes[i][@"id"] forKey:kThemeKey];
+            [me loadSelectedTheme];
+        }],
+        [MenuItem picker:@"Time format" values:@[@"12-hour", @"24-hour"] index:hoursSetting() == 24
+                 changed:^(NSInteger i) {
+            [d setInteger:i ? 24 : 12 forKey:kHoursKey];
+            [me loadSelectedTheme];
+        }],
+    ]];
+    MenuTab *plants = [MenuTab tab:@"leaf" title:@"Plants" items:@[
+        [MenuItem note:@"Coming next: 15 houseplants in coloured sketch, pixel art and minimal styles, with pots, "
+                        "variegation, layouts and plant of the day."],
+    ]];
+    MenuTab *colours = [MenuTab tab:@"palette" title:@"Colours" items:@[
+        [MenuItem note:@"Coming next: background colours in whites, soft greens, warm and cool tones."],
+    ]];
+    MenuTab *screen = [MenuTab tab:@"screen" title:@"Screen" items:@[
+        [MenuItem picker:@"Rotation" values:@[@"Turn with iPad", @"Landscape", @"Portrait"] index:rotationMode()
+                 changed:^(NSInteger i) { [me setRotation:(RotationMode)i]; }],
+        [MenuItem note:@"Coming next: brightness, dim on battery and night dimming."],
+    ]];
+    MenuTab *pc = [MenuTab tab:@"plug" title:@"PC" items:@[
+        [MenuItem picker:@"Clock only" values:@[@"Off", @"On"] index:clockOnly() changed:^(NSInteger i) {
+            [d setBool:i == 1 forKey:kClockOnlyKey];
+            [me clockOnlyChanged];
+        }],
+        [MenuItem note:@"On: the PC stops using the iPad as a screen and the clock stays up."],
+        [MenuItem button:@"Close app" action:^{ [me closeApp]; }],
+        [MenuItem note:@"Closes the app so you can use the iPad. It comes back after a restart or when you "
+                        "open Monitor again."],
+    ]];
+    return @[clock, plants, colours, screen, pc];
 }
 
 - (void)showSettings {
-    UIAlertController *menu = [UIAlertController alertControllerWithTitle:@"Monitor settings"
-                                                                   message:@"Rotation"
-                                                            preferredStyle:UIAlertControllerStyleAlert];
-    NSArray *names = @[@"Turn with the iPad", @"Always landscape", @"Always portrait"];
-    for (NSInteger i = 0; i < 3; i++) {
-        NSString *title = rotationMode() == i ? [@"\u2713 " stringByAppendingString:names[i]] : names[i];
-        [menu addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault
-                                               handler:^(UIAlertAction *a) { [self setRotation:(RotationMode)i]; }]];
-    }
-    NSString *themeName = @"none";
-    for (NSDictionary *t in ClockThemes())
-        if ([t[@"id"] isEqual:_clock.themeID]) themeName = t[@"name"];
-    [menu addAction:[UIAlertAction actionWithTitle:[@"Clock style: " stringByAppendingString:themeName]
-                                             style:UIAlertActionStyleDefault
-                                           handler:^(UIAlertAction *a) { [self showThemes]; }]];
-    [menu addAction:[UIAlertAction actionWithTitle:@"Close app" style:UIAlertActionStyleDestructive
-                                           handler:^(UIAlertAction *a) { [self closeApp]; }]];
-    [menu addAction:[UIAlertAction actionWithTitle:@"Done" style:UIAlertActionStyleCancel handler:nil]];
-    [self presentViewController:menu animated:YES completion:nil];
+    _previewClock = [ClockView new];
+    _previewClock.userInteractionEnabled = NO;
+    _previewClock.hours = hoursSetting();
+    if ([self selectedTheme]) [_previewClock loadTheme:[self selectedTheme]];
+    [_previewClock setRunning:YES];
+    _menu = [[MenuView alloc] initWithTabs:[self menuTabs] preview:_previewClock];
+    __weak RootController *me = self;
+    _menu.closed = ^{ [me menuClosed]; };
+    _menu.shuffle = ^{ [me shuffle]; };
+    _menu.frame = self.view.bounds;
+    _menu.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [self.view addSubview:_menu];
+    [self updateScreen];
+}
+
+- (void)menuClosed {
+    [_previewClock setRunning:NO];
+    _previewClock = nil;
+    _menu = nil;
+    [self updateScreen];
+}
+
+// For now only the clock face; plants and colours join when they exist.
+- (void)shuffle {
+    NSArray *themes = ClockThemes();
+    if (!themes.count) return;
+    NSDictionary *t = themes[arc4random_uniform((uint32_t)themes.count)];
+    [NSUserDefaults.standardUserDefaults setObject:t[@"id"] forKey:kThemeKey];
+    [self loadSelectedTheme];
+    [_menu reloadTabs:[self menuTabs]];
 }
 
 - (void)setRotation:(RotationMode)mode {
@@ -445,16 +486,29 @@ static NSString *const kThemeKey = @"theme";
     [UIViewController attemptRotationToDeviceOrientation];
 }
 
+- (void)clockOnlyChanged {
+    [self sendHelloWithSize:self.view.bounds.size]; // tells the PC to remove or bring back its screen
+    if (clockOnly()) [_feeder reset];
+    [self updateScreen];
+}
+
 // Closes the app and tells the keeper to leave it closed until the iPad restarts.
 - (void)closeApp {
     writeState([NSString stringWithFormat:@"paused %ld", bootTime()]);
     exit(0);
 }
 
-// Tells the PC the screen size as the iPad is held now; the PC rebuilds its screen to match.
+#pragma mark Connection
+
+// Tells the PC the screen size as the iPad is held now (the PC rebuilds its screen to match), and
+// whether to have a screen at all (clock-only mode).
 - (void)sendHelloWithSize:(CGSize)s {
     CGFloat k = UIScreen.mainScreen.scale;
-    uint32_t p[2] = {htonl((uint32_t)(s.width * k)), htonl((uint32_t)(s.height * k))};
+    uint8_t p[9];
+    uint32_t w = htonl((uint32_t)(s.width * k)), h = htonl((uint32_t)(s.height * k));
+    memcpy(p, &w, 4);
+    memcpy(p + 4, &h, 4);
+    p[8] = clockOnly() ? IPM_HELLO_CLOCK_ONLY : 0;
     [_link sendType:IPM_MSG_HELLO payload:[NSData dataWithBytes:p length:sizeof p]];
 }
 
@@ -471,17 +525,16 @@ static NSString *const kThemeKey = @"theme";
 
 - (void)linkDisconnected {
     _streaming = NO;
-    _video.hidden = YES;
-    [self showIdle:YES];
     [_feeder reset];
+    [self updateScreen];
 }
 
 - (void)linkVideo:(NSData *)au {
+    if (clockOnly()) return;
     if ([_feeder feedAnnexB:au.bytes length:au.length]) {
         if (!_streaming) {
             _streaming = YES;
-            _video.hidden = NO;
-            if (!_previewTimer) [self showIdle:NO];
+            [self updateScreen];
         }
         return;
     }

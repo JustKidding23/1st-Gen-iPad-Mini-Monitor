@@ -1,5 +1,6 @@
 #!/bin/sh
-# libobjc and libunwind come from the 9.3 SDK: the 10.3 stubs lack 32-bit objc_msgSend_stret and SjLj unwinding.
+# libobjc, libunwind and libcompiler_rt come from the 9.3 SDK: the 10.3 stubs lack 32-bit objc_msgSend_stret,
+# SjLj unwinding and the A5's software division helpers.
 # Builds the iPad app (32-bit armv7, iOS 9) into build/IPadMonitor.app. Run fetch-toolchain.sh first.
 set -eu
 cd "$(dirname "$0")/.."
@@ -14,9 +15,13 @@ for src in ios/app/*.m; do
   OBJS="$OBJS $obj"
 done
 "$T/ld" -arch armv7 -ios_version_min 9.0 -sdk_version 10.3 -syslibroot "$SDK" -w -dead_strip $OBJS \
-  -framework UIKit -framework Foundation -framework QuartzCore -framework CoreGraphics -framework AVFoundation -framework CoreMedia "$SDK9/usr/lib/libobjc.A.tbd" "$SDK9/usr/lib/system/libunwind.tbd" -lSystem \
+  -framework UIKit -framework Foundation -framework QuartzCore -framework CoreGraphics -framework AVFoundation -framework CoreMedia -framework CoreText "$SDK9/usr/lib/libobjc.A.tbd" "$SDK9/usr/lib/system/libunwind.tbd" "$SDK9/usr/lib/system/libcompiler_rt.tbd" -lSystem \
   -o "$APP/IPadMonitor"
 cp ios/app/Info.plist "$APP/Info.plist"
+# Menu font (Monocraft, OFL) and pixel icons.
+mkdir -p "$APP/fonts" "$APP/icons"
+cp ios/app/fonts/*.ttf ios/app/fonts/Monocraft-LICENSE.txt "$APP/fonts/"
+cp ios/app/icons/*.png "$APP/icons/"
 # Built-in clock themes: each theme's json and images (docs/themes.md).
 for t in themes/*/; do
   [ -f "$t/theme.json" ] || continue

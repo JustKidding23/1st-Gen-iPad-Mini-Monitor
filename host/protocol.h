@@ -20,8 +20,11 @@ enum {
     IPM_MSG_VIDEO = 2,  /* one H.264 access unit, Annex B */
 
     /* iPad -> PC */
-    IPM_MSG_HELLO = 16,    /* u32 width, u32 height: the iPad's screen pixels as it is held now */
+    IPM_MSG_HELLO = 16,    /* u32 width, u32 height: the iPad's screen pixels as it is held now;
+                              then optionally u8 flags (IPM_HELLO_*) */
     IPM_MSG_KEYFRAME = 20, /* no payload: the decoder lost sync, send an IDR */
 };
+
+enum { IPM_HELLO_CLOCK_ONLY = 1 }; /* the iPad wants no screen: remove the virtual screen */
 
 #endif

@@ -51,6 +51,7 @@ static struct {
     guint place_timer;      /* places a new screen, then saves where it is now and then */
     int place_tries;
     gboolean placed;
+    gboolean clock_only;    /* the iPad asked for no screen (its clock-only mode) */
     gint usb_devices;       /* iOS devices on USB, counted from usbmuxd events (any thread) */
     guint connect_timer;    /* retries the app while a device is attached */
     GMainLoop *loop;
@@ -128,6 +129,7 @@ static void disconnect_ipad(const char *why)
     }
     st.inlen = 0;
     st.want_w = st.want_h = 0;
+    st.clock_only = FALSE;
     screen_destroy();
     g_idle_add(on_usb_change, NULL); /* reconnect if the iPad is still plugged in (app restarted) */
 }
@@ -165,9 +167,15 @@ static gboolean on_ipad_readable(gint fd, GIOCondition cond, gpointer data)
             memcpy(&h, st.inbuf + 9, 4);
             w = ntohl(w);
             h = ntohl(h);
-            LOG("iPad screen is %ux%u", w, h);
-            if (w >= 16 && h >= 16 && w <= 4096 && h <= 4096)
+            gboolean clock_only = len >= 9 && (st.inbuf[13] & IPM_HELLO_CLOCK_ONLY);
+            LOG("iPad screen is %ux%u%s", w, h, clock_only ? ", clock-only mode: no screen" : "");
+            st.clock_only = clock_only;
+            if (clock_only) {
+                screen_destroy();
+                st.want_w = st.want_h = 0;
+            } else if (w >= 16 && h >= 16 && w <= 4096 && h <= 4096) {
                 screen_set_size((int)w, (int)h);
+            }
         } else if (type == IPM_MSG_KEYFRAME) {
             VLOG("iPad asked for a keyframe");
             request_keyframe();
