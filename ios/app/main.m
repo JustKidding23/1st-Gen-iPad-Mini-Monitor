@@ -1,73 +1,333 @@
-// Test app: a full-screen page with an animated bar and a frame counter.
-// Proves the 32-bit build, install and launch work on the iPad mini 1 (iOS 9.3.5).
+// IPad Monitor: shows the picture the PC streams over USB.
+// iPad mini 1, iOS 9.3.5, 32-bit. The PC connects through usbmuxd to IPM_PORT on loopback.
+#import <AVFoundation/AVFoundation.h>
+#import <CoreMedia/CoreMedia.h>
 #import <UIKit/UIKit.h>
-#import <QuartzCore/QuartzCore.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <sys/socket.h>
+#include <unistd.h>
 
-@interface TestView : UIView
+#include "../../host/protocol.h"
+
+#pragma mark - Video view
+
+@interface VideoView : UIView
+@property(nonatomic, readonly) AVSampleBufferDisplayLayer *displayLayer;
 @end
 
-@implementation TestView {
-    CADisplayLink *_link;
-    UIView *_bar;
-    UILabel *_title, *_info;
-    CFTimeInterval _start, _last;
-    int _frames;
+@implementation VideoView
++ (Class)layerClass { return [AVSampleBufferDisplayLayer class]; }
+- (AVSampleBufferDisplayLayer *)displayLayer { return (AVSampleBufferDisplayLayer *)self.layer; }
+@end
+
+#pragma mark - H.264 Annex B -> CMSampleBuffer
+// Adapted from rsmagulov/ipad-linux-monitor (MIT).
+
+@interface H264Feeder : NSObject
+- (instancetype)initWithLayer:(AVSampleBufferDisplayLayer *)layer;
+- (BOOL)feedAnnexB:(const uint8_t *)data length:(size_t)len; // NO: needs a keyframe
+- (void)reset;
+@end
+
+@implementation H264Feeder {
+    AVSampleBufferDisplayLayer *_layer;
+    CMVideoFormatDescriptionRef _format;
+    NSData *_sps, *_pps;
+    BOOL _waitingForIDR;
 }
 
-- (instancetype)initWithFrame:(CGRect)frame {
-    if ((self = [super initWithFrame:frame])) {
-        self.backgroundColor = [UIColor whiteColor];
-        UIColor *green = [UIColor colorWithRed:0.18 green:0.42 blue:0.25 alpha:1];
-        _title = [UILabel new];
-        _title.text = @"1st Gen IPad Mini Monitor";
-        _title.font = [UIFont systemFontOfSize:40 weight:UIFontWeightLight];
-        _title.textColor = green;
-        _title.textAlignment = NSTextAlignmentCenter;
-        _info = [UILabel new];
-        _info.font = [UIFont monospacedDigitSystemFontOfSize:20 weight:UIFontWeightRegular];
-        _info.textColor = [UIColor grayColor];
-        _info.textAlignment = NSTextAlignmentCenter;
-        _bar = [UIView new];
-        _bar.backgroundColor = green;
-        [self addSubview:_title];
-        [self addSubview:_info];
-        [self addSubview:_bar];
-        _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)];
-        [_link addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+- (instancetype)initWithLayer:(AVSampleBufferDisplayLayer *)layer {
+    if ((self = [super init])) {
+        _layer = layer;
+        _waitingForIDR = YES;
     }
     return self;
 }
 
-- (void)layoutSubviews {
-    CGRect b = self.bounds;
-    _title.frame = CGRectMake(0, b.size.height / 2 - 70, b.size.width, 60);
-    _info.frame = CGRectMake(0, b.size.height / 2 + 10, b.size.width, 30);
+- (void)dealloc {
+    if (_format) CFRelease(_format);
 }
 
-- (void)tick:(CADisplayLink *)link {
-    if (_start == 0) _start = _last = link.timestamp;
-    _frames++;
-    CGRect b = self.bounds;
-    CGFloat w = 120, t = fmod(link.timestamp - _start, 2.0) / 2.0;
-    _bar.frame = CGRectMake(t * (b.size.width + w) - w, b.size.height - 40, w, 12);
-    if (link.timestamp - _last >= 1.0) {
-        CGFloat s = UIScreen.mainScreen.scale;
-        _info.text = [NSString stringWithFormat:@"%.0f x %.0f px   %d fps   iOS %@", b.size.width * s,
-                      b.size.height * s, _frames, UIDevice.currentDevice.systemVersion];
-        _frames = 0;
-        _last = link.timestamp;
+- (void)reset {
+    _waitingForIDR = YES;
+    [_layer flush];
+}
+
+static void forEachNAL(const uint8_t *d, size_t len, void (^block)(const uint8_t *nal, size_t n)) {
+    size_t i = 0, start = SIZE_MAX;
+    while (i + 3 <= len) {
+        if (d[i] == 0 && d[i + 1] == 0 && d[i + 2] == 1) {
+            if (start != SIZE_MAX) {
+                size_t end = i;
+                while (end > start && d[end - 1] == 0) end--;
+                block(d + start, end - start);
+            }
+            i += 3;
+            start = i;
+        } else {
+            i++;
+        }
+    }
+    if (start != SIZE_MAX && start < len) block(d + start, len - start);
+}
+
+- (BOOL)feedAnnexB:(const uint8_t *)data length:(size_t)len {
+    __block NSData *sps = nil, *pps = nil;
+    __block BOOL idr = NO;
+    uint8_t *mem = malloc(len + len / 4 + 4);
+    if (!mem) return NO;
+    __block size_t used = 0;
+    forEachNAL(data, len, ^(const uint8_t *nal, size_t n) {
+        if (n == 0) return;
+        int type = nal[0] & 0x1f;
+        if (type == 7) {
+            sps = [NSData dataWithBytes:nal length:n];
+        } else if (type == 8) {
+            pps = [NSData dataWithBytes:nal length:n];
+        } else if (type == 1 || type == 5) {
+            if (type == 5) idr = YES;
+            uint32_t be = htonl((uint32_t)n);
+            memcpy(mem + used, &be, 4);
+            memcpy(mem + used + 4, nal, n);
+            used += 4 + n;
+        }
+    });
+
+    if (sps && pps && (!_format || ![sps isEqualToData:_sps] || ![pps isEqualToData:_pps])) {
+        const uint8_t *sets[2] = {sps.bytes, pps.bytes};
+        size_t sizes[2] = {sps.length, pps.length};
+        CMVideoFormatDescriptionRef fmt = NULL;
+        if (CMVideoFormatDescriptionCreateFromH264ParameterSets(NULL, 2, sets, sizes, 4, &fmt) != noErr) {
+            free(mem);
+            return NO;
+        }
+        if (_format) CFRelease(_format);
+        _format = fmt;
+        _sps = sps;
+        _pps = pps;
+    }
+    if (!used) {
+        free(mem);
+        return YES;
+    }
+    if (_waitingForIDR) {
+        if (!idr || !_format) {
+            free(mem);
+            return NO;
+        }
+        _waitingForIDR = NO;
+    }
+    if (_layer.status == AVQueuedSampleBufferRenderingStatusFailed || !_layer.readyForMoreMediaData) {
+        [self reset];
+        free(mem);
+        return NO;
+    }
+    CMBlockBufferRef block = NULL;
+    if (CMBlockBufferCreateWithMemoryBlock(NULL, mem, used, kCFAllocatorMalloc, NULL, 0, used, 0, &block) != noErr) {
+        free(mem);
+        return NO;
+    }
+    CMSampleBufferRef sample = NULL;
+    size_t sampleSize = used;
+    OSStatus st = CMSampleBufferCreateReady(NULL, block, _format, 1, 0, NULL, 1, &sampleSize, &sample);
+    CFRelease(block);
+    if (st != noErr) return NO;
+    CFArrayRef attachments = CMSampleBufferGetSampleAttachmentsArray(sample, YES);
+    CFMutableDictionaryRef dict = (CFMutableDictionaryRef)CFArrayGetValueAtIndex(attachments, 0);
+    CFDictionarySetValue(dict, kCMSampleAttachmentKey_DisplayImmediately, kCFBooleanTrue);
+    [_layer enqueueSampleBuffer:sample];
+    CFRelease(sample);
+    return YES;
+}
+@end
+
+#pragma mark - Connection from the PC
+
+@protocol LinkDelegate
+- (void)linkConnected;
+- (void)linkDisconnected;
+- (void)linkVideo:(NSData *)au;
+@end
+
+@interface Link : NSObject
+@property(nonatomic, weak) id<LinkDelegate> delegate;
+- (void)start;
+- (void)sendType:(uint8_t)type payload:(NSData *)payload;
+@end
+
+@implementation Link {
+    int _client;
+    NSLock *_sendLock;
+}
+
+- (instancetype)init {
+    if ((self = [super init])) {
+        _client = -1;
+        _sendLock = [NSLock new];
+    }
+    return self;
+}
+
+static BOOL readAll(int fd, void *buf, size_t len) {
+    uint8_t *p = buf;
+    while (len) {
+        ssize_t n = recv(fd, p, len, 0);
+        if (n <= 0) return NO;
+        p += n;
+        len -= (size_t)n;
+    }
+    return YES;
+}
+
+static BOOL writeAll(int fd, const void *buf, size_t len) {
+    const uint8_t *p = buf;
+    while (len) {
+        ssize_t n = send(fd, p, len, 0);
+        if (n <= 0) return NO;
+        p += n;
+        len -= (size_t)n;
+    }
+    return YES;
+}
+
+- (void)sendType:(uint8_t)type payload:(NSData *)payload {
+    [_sendLock lock];
+    if (_client >= 0) {
+        uint8_t hdr[IPM_HDR_LEN] = {type};
+        uint32_t be = htonl((uint32_t)payload.length);
+        memcpy(hdr + 1, &be, 4);
+        if (writeAll(_client, hdr, sizeof hdr) && payload.length) writeAll(_client, payload.bytes, payload.length);
+    }
+    [_sendLock unlock];
+}
+
+- (void)start {
+    [NSThread detachNewThreadSelector:@selector(serve) toTarget:self withObject:nil];
+}
+
+- (void)serve {
+    int srv = socket(AF_INET, SOCK_STREAM, 0);
+    int one = 1;
+    setsockopt(srv, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    struct sockaddr_in addr = {.sin_len = sizeof addr, .sin_family = AF_INET, .sin_port = htons(IPM_PORT)};
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (bind(srv, (struct sockaddr *)&addr, sizeof addr) < 0 || listen(srv, 1) < 0) {
+        NSLog(@"ipad-monitor: cannot listen on port %d", IPM_PORT);
+        return;
+    }
+    for (;;) {
+        int c = accept(srv, NULL, NULL);
+        if (c < 0) continue;
+        setsockopt(c, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+        setsockopt(c, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
+        [_sendLock lock];
+        _client = c;
+        [_sendLock unlock];
+        dispatch_async(dispatch_get_main_queue(), ^{ [self.delegate linkConnected]; });
+        [self readFrom:c];
+        [_sendLock lock];
+        close(c);
+        _client = -1;
+        [_sendLock unlock];
+        dispatch_async(dispatch_get_main_queue(), ^{ [self.delegate linkDisconnected]; });
+    }
+}
+
+- (void)readFrom:(int)c {
+    uint8_t hdr[IPM_HDR_LEN];
+    while (readAll(c, hdr, sizeof hdr)) {
+        uint32_t len;
+        memcpy(&len, hdr + 1, 4);
+        len = ntohl(len);
+        if (len > IPM_MAX_PAYLOAD) return;
+        NSMutableData *body = [NSMutableData dataWithLength:len];
+        if (len && !readAll(c, body.mutableBytes, len)) return;
+        if (hdr[0] == IPM_MSG_VIDEO) {
+            dispatch_async(dispatch_get_main_queue(), ^{ [self.delegate linkVideo:body]; });
+        }
     }
 }
 @end
 
-@interface RootController : UIViewController
+#pragma mark - Screen
+
+@interface RootController : UIViewController <LinkDelegate>
 @end
 
-@implementation RootController
-- (void)loadView { self.view = [TestView new]; }
+@implementation RootController {
+    VideoView *_video;
+    UILabel *_waiting;
+    H264Feeder *_feeder;
+    Link *_link;
+    CFTimeInterval _lastKeyRequest;
+}
+
+- (void)loadView {
+    UIView *root = [UIView new];
+    root.backgroundColor = [UIColor whiteColor];
+    _video = [VideoView new];
+    _video.displayLayer.videoGravity = AVLayerVideoGravityResizeAspect;
+    _video.backgroundColor = [UIColor blackColor];
+    _video.hidden = YES;
+    _video.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    _waiting = [UILabel new];
+    _waiting.text = @"Waiting for the PC";
+    _waiting.font = [UIFont systemFontOfSize:28 weight:UIFontWeightLight];
+    _waiting.textColor = [UIColor colorWithRed:0.18 green:0.42 blue:0.25 alpha:1];
+    _waiting.textAlignment = NSTextAlignmentCenter;
+    _waiting.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [root addSubview:_video];
+    [root addSubview:_waiting];
+    self.view = root;
+    _feeder = [[H264Feeder alloc] initWithLayer:_video.displayLayer];
+    _link = [Link new];
+    _link.delegate = self;
+    [_link start];
+}
+
+- (void)viewDidLayoutSubviews {
+    _video.frame = self.view.bounds;
+    _waiting.frame = self.view.bounds;
+}
+
 - (BOOL)prefersStatusBarHidden { return YES; }
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskAll; }
+
+- (void)sendHello {
+    CGSize s = self.view.bounds.size;
+    CGFloat k = UIScreen.mainScreen.scale;
+    uint32_t p[2] = {htonl((uint32_t)(s.width * k)), htonl((uint32_t)(s.height * k))};
+    [_link sendType:IPM_MSG_HELLO payload:[NSData dataWithBytes:p length:sizeof p]];
+}
+
+- (void)linkConnected {
+    [_feeder reset];
+    [self sendHello];
+}
+
+- (void)linkDisconnected {
+    _video.hidden = YES;
+    _waiting.hidden = NO;
+    [_feeder reset];
+}
+
+- (void)linkVideo:(NSData *)au {
+    if ([_feeder feedAnnexB:au.bytes length:au.length]) {
+        _video.hidden = NO;
+        _waiting.hidden = YES;
+        return;
+    }
+    CFTimeInterval now = CACurrentMediaTime();
+    if (now - _lastKeyRequest > 0.5) {
+        _lastKeyRequest = now;
+        [_link sendType:IPM_MSG_KEYFRAME payload:nil];
+    }
+}
 @end
+
+#pragma mark - App
 
 @interface AppDelegate : UIResponder <UIApplicationDelegate>
 @property(nonatomic, strong) UIWindow *window;

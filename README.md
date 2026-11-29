@@ -11,6 +11,8 @@ Built with the use of AI (Claude).
 - A test app for the iPad (32-bit, iOS 9). Build on x86_64 Linux with clang:
   `scripts/fetch-toolchain.sh`, then `scripts/build-ios.sh`.
 - `scripts/install-ipad.sh` copies it to a jailbroken iPad over USB SSH and opens it.
+- `host/`: the PC side (`make -C host`). It makes a KDE virtual screen, encodes it with VA-API H.264
+  and streams it to the app over USB. Tested in an offscreen KWin 6.8 session on Intel graphics.
 
 ## License
 MIT. See [CREDITS.md](CREDITS.md).
